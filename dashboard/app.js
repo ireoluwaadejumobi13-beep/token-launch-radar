@@ -32,15 +32,35 @@
   ].map(function (s) { return '<div class="stat"><b>' + s[0] + '</b><span>' + s[1] + '</span></div>'; }).join('');
   $('asof').textContent = R.as_of;
 
+  // Hero: the five biggest implied launches and the headline totals, so the
+  // first screen answers "what is this worth and where" before any scrolling.
+  var top5 = rows.slice(0, 5);
+  $('hero').innerHTML =
+    '<div class="heroHead"><h2>Biggest implied launches</h2>' +
+    '<p>' + money(R.totals.board_value_usd) + ' total implied across ' + rows.length + ' pre-token protocols · ' +
+    'top 10 hold ' + R.totals.top10_share_pct + '% of it · ' + R.totals.rising + ' rising in TVL this week · ' +
+    'model backtest: rank correlation ' + R.validation.rank_correlation.toFixed(2) + ' on ' + R.validation.tested + ' traded protocols</p></div>' +
+    '<div class="heroGrid">' + top5.map(function (r) {
+      return '<button class="heroCard" data-slug="' + esc(r.slug) + '">' +
+        '<span class="heroRank">#' + r.rank + ' · ' + esc(r.category) + '</span>' +
+        '<span class="heroName">' + esc(r.name) + '</span>' +
+        '<span class="heroVal">' + money(r.implied_value_usd) + '</span>' +
+        '<span class="heroRange">range ' + money(r.value_low_usd) + ' – ' + money(r.value_high_usd) + '</span>' +
+        '<span class="heroMeta">' + money(r.tvl_usd) + ' TVL · ' + r.multiple.toFixed(2) + '× · farm $' + r.farm_cost_usd + ' / ' + r.farm_weeks + ' wks</span>' +
+        '</button>';
+    }).join('') + '</div>';
+  Array.prototype.forEach.call($('hero').querySelectorAll('.heroCard'), function (b) {
+    b.addEventListener('click', function () { select(b.getAttribute('data-slug')); });
+  });
+
   // Methodology, stated on the page so the ranking can be argued with.
   $('method').innerHTML =
     '<div class="formula">Implied value = TVL × <em>category multiple</em> × momentum × seasoning × breadth</div>' +
     '<p>The multiple is not invented: ' + R.traded_count + ' protocols in this snapshot already trade a token, ' +
     'so each category has an observed market-cap-to-TVL ratio (global median ' + R.global_multiple.toFixed(2) + '×). ' +
     'Category medians are shrunk toward that global median by sample size and clamped to 0.02–2.5×. ' +
-    'Protocols whose token already trades are the calibration set below — never ranked here. ' +
-    'The watchlist (' + R.watchlist_count + ' protocols at or above ' + money(R.floor_usd) + ' TVL recording no token) is the floor; ' +
-    'the board adds the strongest pre-token protocols below it, because early is where farming pays.</p>' +
+    'Traded tokens are the calibration set below — never ranked. The watchlist (' + R.watchlist_count +
+    ' at or above ' + money(R.floor_usd) + ' TVL, no token recorded) is the floor; the board adds the strongest below it.</p>' +
     '<div class="cols">' +
     '<div><b>Momentum</b>7-day TVL change, clamped ±25%, half weight. Gathering deposits means gathering future claimants.</div>' +
     '<div><b>Seasoning</b>Months tracked with no token recorded. Under 3 months ×0.72; over a year up to ×1.10 for survival.</div>' +
@@ -86,7 +106,8 @@
     $('count').textContent = list.length + ' of ' + rows.length + ' shown';
     $('empty').hidden = list.length > 0;
     $('rows').innerHTML = list.map(function (r) {
-      var w = Math.max(2, Math.round(100 * Math.log10(r.implied_value_usd) / Math.log10(maxValue)));
+      var minLog = Math.log10(rows[rows.length - 1].implied_value_usd);
+      var w = Math.max(3, Math.round(100 * (Math.log10(r.implied_value_usd) - minLog) / (Math.log10(maxValue) - minLog)));
       return '<tr data-slug="' + esc(r.slug) + '"' + (r.slug === state.sel ? ' class="sel"' : '') + '>' +
         '<td class="rank">' + r.rank + '</td>' +
         '<td><span class="pname">' + esc(r.name) + '</span>' +
@@ -101,6 +122,7 @@
         '<td class="num">' + pct(r.change_7d) + '</td>' +
         '<td class="num">' + r.multiple.toFixed(2) + '×</td>' +
         '<td class="num"><span class="value">' + money(r.implied_value_usd) + '</span>' +
+          '<div class="range">' + money(r.value_low_usd) + ' – ' + money(r.value_high_usd) + '</div>' +
           '<div class="bar"><i style="width:' + w + '%"></i></div></td>' +
         '<td class="num">$' + r.farm_cost_usd + '<div class="chains">' + r.farm_weeks + ' wks</div></td>' +
         '</tr>';
@@ -116,6 +138,15 @@
       value.toFixed(2) + '</b></div><div class="bar"><i style="width:' + w + '%"></i></div></div>';
   }
 
+  function rangeBar(r) {
+    var lo = Math.log10(Math.max(1, r.value_low_usd)), hi = Math.log10(Math.max(2, r.value_high_usd));
+    var at = Math.round(100 * (Math.log10(r.implied_value_usd) - lo) / Math.max(0.01, hi - lo));
+    return '<div class="rangeBar"><div class="rangeTrack"><i style="left:' + at + '%"></i></div>' +
+      '<div class="rangeLabels"><span>' + money(r.value_low_usd) + ' low</span>' +
+      '<span>interquartile range of traded ' + esc(r.category) + ' peers</span>' +
+      '<span>' + money(r.value_high_usd) + ' high</span></div></div>';
+  }
+
   function renderDetail() {
     var r = rows.filter(function (x) { return x.slug === state.sel; })[0] || rows[0];
     $('detail').innerHTML =
@@ -123,6 +154,8 @@
       '<h2>' + esc(r.name) + '</h2>' +
       '<p class="thesis">' + esc(r.thesis) + '</p>' +
       '<div class="bigval">' + money(r.implied_value_usd) + '<small>implied launch value</small></div>' +
+      rangeBar(r) +
+      '<p class="why">' + esc(r.why_multiple) + '</p>' +
       '<div class="kv">' +
         '<div><b>' + money(r.tvl_usd) + '</b><span>TVL</span></div>' +
         '<div><b>' + (r.change_7d === null ? '—' : (r.change_7d > 0 ? '+' : '') + r.change_7d.toFixed(1) + '%') + '</b><span>TVL change 7d</span></div>' +
@@ -136,6 +169,19 @@
       factor('Momentum', r.momentum, '7-day TVL change, half weight') +
       factor('Seasoning', r.seasoning, 'survival without a token') +
       factor('Breadth', r.breadth, r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's')) +
+      '<div class="crGrid"><div><h3>Launch catalysts</h3><ul class="cr good">' +
+        r.catalysts.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul></div>' +
+      '<div><h3>Risks</h3><ul class="cr bad">' +
+        r.risks.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul></div></div>' +
+      (r.comparables.length ?
+        '<h3>Comparable traded peers (nearest by TVL)</h3><table class="comp"><thead><tr><th>Protocol</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">mcap/TVL</th></tr></thead><tbody>' +
+        r.comparables.map(function (c) {
+          return '<tr><td>' + esc(c.name) + ' <span class="chains">(' + esc(c.symbol) + ')</span></td>' +
+            '<td class="num">' + money(c.tvl_usd) + '</td><td class="num">' + money(c.mcap_usd) + '</td>' +
+            '<td class="num"><b>' + c.ratio.toFixed(2) + '×</b></td></tr>';
+        }).join('') + '</tbody></table>' +
+        '<p class="chains">These already trade; they price this row and are never ranked on the board.</p>'
+        : '<h3>Comparable traded peers</h3><p class="why">No traded peer in this category in the snapshot — priced off the global median, range widened accordingly.</p>') +
       '<h3>Farm plan</h3>' +
       '<div class="farmMeta"><div><b>$' + r.farm_cost_usd + '</b><span>capital at risk</span></div>' +
       '<div><b>' + r.farm_weeks + ' weeks</b><span>minimum hold</span></div>' +
@@ -151,14 +197,48 @@
     '<p>These protocols are <b>not</b> on the board — their value is observed, not implied. ' +
     'They are here because their market-cap-to-TVL ratios are what price every row above. ' +
     'A category with few traded peers is shrunk toward the global median (' + R.global_multiple.toFixed(2) + '×) so it cannot shout.</p>' +
+    '<div class="validGrid">' +
+      '<div><b>' + R.validation.tested + '</b><span>traded protocols backtested leave-one-out</span></div>' +
+      '<div><b>' + R.validation.rank_correlation.toFixed(2) + '</b><span>rank correlation, predicted vs real market cap</span></div>' +
+      '<div><b>' + R.validation.within_2x_pct + '%</b><span>of predictions within 2× of real market cap</span></div>' +
+      '<div><b>' + R.validation.median_error_x.toFixed(1) + '×</b><span>median level error — read values as orders of magnitude, ranks as signal</span></div>' +
+    '</div>' +
+    '<p>' + esc(R.validation.note) + ' The dispersion is the point: traded mcap/TVL ratios span orders of magnitude, ' +
+    'so every board row carries an interquartile range instead of pretending to a precise price.</p>' +
+    scatter() +
     '<div class="calGrid">' + R.calibration.slice(0, 12).map(function (c) {
+      var w = Math.max(3, Math.min(100, Math.round(38 * Math.log10(1 + c.multiple * 10))));
       return '<div><b>' + c.multiple.toFixed(2) + '×</b><span>' + esc(c.category) +
-        ' · raw median ' + c.raw_median.toFixed(2) + '× · ' + c.samples + ' traded peers</span></div>';
+        ' · range ' + c.low.toFixed(2) + '–' + c.high.toFixed(2) + '× · raw median ' + c.raw_median.toFixed(2) +
+        '× · ' + c.samples + ' traded peers</span><div class="bar"><i style="width:' + w + '%"></i></div></div>';
     }).join('') + '</div>' +
     '<p class="traded">Largest traded peers in the snapshot: ' + R.traded_examples.map(function (t) {
       return '<b>' + esc(t.name) + '</b> (' + esc(t.symbol) + ') ' + money(t.mcap_usd) +
         ' mcap on ' + money(t.tvl_usd) + ' TVL = ' + t.ratio.toFixed(2) + '×';
     }).join(' · ') + '.</p>';
+
+  // Scatter of the calibration set: TVL (log) against observed mcap/TVL (log).
+  function scatter() {
+    var pts = R.traded_points, W = 720, H = 240, pad = 34;
+    var xs = pts.map(function (p) { return Math.log10(p.tvl_usd); });
+    var ys = pts.map(function (p) { return Math.log10(Math.max(0.001, p.ratio)); });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
+    var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    var X = function (v) { return pad + (W - pad - 8) * (v - x0) / (x1 - x0); };
+    var Y = function (v) { return H - pad - (H - pad - 10) * (v - y0) / (y1 - y0); };
+    var gy = Y(Math.log10(R.global_multiple));
+    var circles = pts.map(function (p, i) {
+      return '<circle cx="' + X(xs[i]).toFixed(1) + '" cy="' + Y(ys[i]).toFixed(1) + '" r="3"><title>' +
+        esc(p.name) + ' · ' + esc(p.category) + ' · ' + p.ratio.toFixed(2) + '×</title></circle>';
+    }).join('');
+    return '<figure class="scatter"><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Traded protocols: TVL against market-cap-to-TVL ratio">' +
+      '<line x1="' + pad + '" y1="' + gy + '" x2="' + (W - 8) + '" y2="' + gy + '" class="gline"/>' +
+      '<text x="' + (W - 10) + '" y="' + (gy - 5) + '" class="gtext">global median ' + R.global_multiple.toFixed(2) + '×</text>' +
+      circles +
+      '<text x="' + pad + '" y="' + (H - 8) + '" class="atext">TVL → (log)</text>' +
+      '<text x="4" y="14" class="atext">mcap/TVL ↑ (log)</text></svg>' +
+      '<figcaption>Every traded protocol in the snapshot. The cloud is wide — that is why rows carry ranges, and why category medians are shrunk toward the global line.</figcaption></figure>';
+  }
 
   // Controls.
   $('q').addEventListener('input', function (e) { state.q = e.target.value; renderBoard(); });
@@ -187,4 +267,7 @@
 
   renderBoard();
   renderDetail();
+  if (params.get('focus') === 'detail') window.scrollTo(0, document.querySelector('.layout').offsetTop - 12);
+  if (params.get('focus') === 'calib') window.scrollTo(0, $('calib').offsetTop - 12);
+  if (params.get('dscroll')) $('detail').scrollTop = Number(params.get('dscroll'));
 })();

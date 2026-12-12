@@ -103,3 +103,69 @@ ol.farm li::marker{color:var(--mint);font-weight:750}
 footer{margin-top:20px;color:var(--faint);font-size:13px;max-width:1150px}
 @media(max-width:1050px){.layout{grid-template-columns:1fr}.detail{position:static;max-height:none}
   .method .cols{grid-template-columns:1fr 1fr}body{padding:18px}}
+.hero{margin:20px 0 4px}
+.heroHead{display:flex;justify-content:space-between;align-items:baseline;gap:24px;flex-wrap:wrap}
+.heroHead h2{font-size:20px;margin:0}
+.heroHead p{margin:0;color:var(--muted);font-size:13.5px}
+.heroGrid{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:12px}
+.heroCard{text-align:left;cursor:pointer;color:var(--ink);font:inherit;
+  background:linear-gradient(180deg,rgba(46,230,168,.10),var(--panel));
+  border:1px solid rgba(46,230,168,.35);border-radius:var(--radius);padding:14px 16px}
+.heroCard:hover{border-color:var(--mint);transform:translateY(-1px)}
+.heroRank{display:block;color:var(--mint);font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
+.heroName{display:block;font-weight:700;font-size:16.5px;margin-top:3px;line-height:1.25;min-height:42px}
+.heroVal{display:block;font-size:27px;font-weight:800;letter-spacing:-.03em;margin-top:2px}
+.heroRange{display:block;color:var(--amber);font-size:12.5px;font-variant-numeric:tabular-nums}
+.heroMeta{display:block;color:var(--faint);font-size:12px;margin-top:5px}
+.range{color:var(--faint);font-size:11.5px;font-variant-numeric:tabular-nums}
+.rangeBar{margin:10px 0 2px}
+.rangeTrack{position:relative;height:8px;border-radius:99px;
+  background:linear-gradient(90deg,rgba(90,169,255,.25),rgba(46,230,168,.55),rgba(255,180,84,.55))}
+.rangeTrack i{position:absolute;top:-4px;width:3px;height:16px;margin-left:-1px;background:#fff;border-radius:2px;box-shadow:0 0 8px rgba(255,255,255,.7)}
+.rangeLabels{display:flex;justify-content:space-between;gap:10px;color:var(--faint);font-size:11px;margin-top:5px}
+.why{color:var(--muted);font-size:13.5px;margin:10px 0 0}
+.crGrid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+ul.cr{margin:4px 0 0;padding-left:17px;color:#c9d6e8;font-size:13.5px}
+ul.cr li{margin:0 0 8px}
+ul.cr.good li::marker{color:var(--mint)}
+ul.cr.bad li::marker{color:var(--red)}
+table.comp{width:100%;border-collapse:collapse;font-size:13.5px;margin-top:4px}
+table.comp th{text-align:left;color:var(--faint);font-size:11px;text-transform:uppercase;letter-spacing:.09em;padding:6px 8px;border-bottom:1px solid var(--line)}
+table.comp td{padding:7px 8px;border-bottom:1px solid rgba(29,42,63,.55)}
+.validGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:12px 0}
+.validGrid div{background:rgba(46,230,168,.06);border:1px solid rgba(46,230,168,.3);border-radius:12px;padding:12px 14px}
+.validGrid b{display:block;font-size:24px;letter-spacing:-.02em;color:var(--mint)}
+.validGrid span{color:var(--muted);font-size:12.5px}
+.scatter{margin:14px 0}
+.scatter svg{width:100%;height:auto;background:rgba(7,11,18,.5);border:1px solid var(--line);border-radius:12px}
+.scatter circle{fill:rgba(90,169,255,.65)}
+.scatter .gline{stroke:var(--mint);stroke-dasharray:5 4;stroke-width:1.2}
+.scatter .gtext{fill:var(--mint);font-size:11px;text-anchor:end}
+.scatter .atext{fill:var(--faint);font-size:11px}
+.scatter figcaption{color:var(--faint);font-size:12.5px;margin-top:6px}
+@media(max-width:1050px){.heroGrid{grid-template-columns:1fr 1fr}.validGrid{grid-template-columns:1fr 1fr}.crGrid{grid-template-columns:1fr}}
+/* compact first screen: hero + method + board rows in one viewport */
+body{padding:20px 28px 36px}
+.top{align-items:center}
+.brand{max-width:640px}
+h1{font-size:30px}
+.sub{font-size:14.5px}
+.sweep{width:52px;height:52px;flex-basis:52px}
+.stats{flex-wrap:nowrap}
+.stat{min-width:112px;padding:9px 13px}
+.stat b{font-size:19px}
+.hero{margin:14px 0 0}
+.heroGrid{margin-top:9px}
+.heroCard{padding:11px 14px}
+.heroName{min-height:0;font-size:15.5px}
+.heroVal{font-size:24px}
+.method{margin:14px 0 4px;padding:13px 18px}
+.method .formula{font-size:16px}
+.method p{font-size:13.5px}
+.method .cols{margin-top:9px}
+.method .cols div{font-size:12.5px}
+.controls{margin:10px 0}
+.board td{padding:8px 12px}
+.top{flex-wrap:nowrap}
+.brand{max-width:540px}
+.stats{margin-left:auto}

@@ -69,6 +69,12 @@ export interface Row {
   breadth: number;
   confidence: string;
   thesis: string;
+  value_low_usd: number;
+  value_high_usd: number;
+  why_multiple: string;
+  catalysts: string[];
+  risks: string[];
+  comparables: { name: string; symbol: string; tvl_usd: number; mcap_usd: number; ratio: number }[];
   farm_cost_usd: number;
   farm_weeks: number;
 }
@@ -109,14 +115,24 @@ function median(xs: number[]): number {
   return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
 }
 
+function quantile(xs: number[], q: number): number {
+  const s = [...xs].sort((a, b) => a - b);
+  const at = (s.length - 1) * q;
+  const lo = Math.floor(at), hi = Math.ceil(at);
+  return lo === hi ? s[lo]! : s[lo]! + (s[hi]! - s[lo]!) * (at - lo);
+}
+
 function clamp(x: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, x));
 }
 
 export interface Calibration {
   globalMultiple: number;
+  globalLow: number;
+  globalHigh: number;
   tradedCount: number;
-  byCategory: Map<string, { multiple: number; samples: number; rawMedian: number }>;
+  byCategory: Map<string, { multiple: number; low: number; high: number; samples: number; rawMedian: number }>;
+  tradedByCategory: Map<string, Protocol[]>;
 }
 
 /** Observed mcap/TVL for protocols whose token already trades. */
@@ -134,15 +150,32 @@ export function calibrate(protocols: Protocol[]): Calibration {
     ratios.set(cat, list);
   }
   const globalMultiple = clamp(median(all), 0.02, 2.5);
-  const byCategory = new Map<string, { multiple: number; samples: number; rawMedian: number }>();
+  const globalLow = clamp(quantile(all, 0.25), 0.02, 2.5);
+  const globalHigh = clamp(quantile(all, 0.75), 0.02, 2.5);
+  const shrink = (raw: number, n: number, toward: number): number => {
+    const w = n / (n + 4);
+    return clamp(Math.exp(w * Math.log(raw) + (1 - w) * Math.log(toward)), 0.02, 2.5);
+  };
+  const byCategory = new Map<string, { multiple: number; low: number; high: number; samples: number; rawMedian: number }>();
   for (const [cat, list] of ratios) {
-    const raw = median(list);
-    // Shrink toward the global median: weight n/(n+4) on the category.
-    const w = list.length / (list.length + 4);
-    const shrunk = Math.exp(w * Math.log(raw) + (1 - w) * Math.log(globalMultiple));
-    byCategory.set(cat, { multiple: clamp(shrunk, 0.02, 2.5), samples: list.length, rawMedian: raw });
+    byCategory.set(cat, {
+      multiple: shrink(median(list), list.length, globalMultiple),
+      // Interquartile range of the category, shrunk the same way: the honest
+      // spread a launch in this category has actually traded at.
+      low: shrink(quantile(list, 0.25), list.length, globalLow),
+      high: shrink(quantile(list, 0.75), list.length, globalHigh),
+      samples: list.length, rawMedian: median(list),
+    });
   }
-  return { globalMultiple, tradedCount: all.length, byCategory };
+  const tradedByCategory = new Map<string, Protocol[]>();
+  for (const p of protocols) {
+    if (p.symbol === null || p.mcap_usd === null || p.tvl_usd <= 0) continue;
+    const cat = p.category ?? 'Uncategorised';
+    const list = tradedByCategory.get(cat) ?? [];
+    list.push(p);
+    tradedByCategory.set(cat, list);
+  }
+  return { globalMultiple, globalLow, globalHigh, tradedCount: all.length, byCategory, tradedByCategory };
 }
 
 function ageMonths(p: Protocol, asOf: string): number | null {
@@ -189,6 +222,89 @@ function confidenceOf(p: Protocol, samples: number): string {
 const money = (n: number): string =>
   n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : `$${Math.round(n / 1e3)}K`;
 
+
+export interface Validation {
+  tested: number;
+  median_error_x: number;
+  within_2x_pct: number;
+  within_4x_pct: number;
+  rank_correlation: number;
+  note: string;
+}
+
+/**
+ * Leave-one-out backtest on the calibration set: price each traded protocol
+ * as if it were pre-token (category median of the others, shrunk the same
+ * way) and compare with its real market cap. This is the model's report
+ * card, computed from the snapshot, not asserted.
+ */
+export function validate(protocols: Protocol[]): Validation {
+  const traded = protocols.filter((p) => p.symbol !== null && p.mcap_usd !== null && p.tvl_usd > 0);
+  const errors: number[] = [];
+  const predictedAll: number[] = [];
+  const actualAll: number[] = [];
+  for (const p of traded) {
+    const others = traded.filter((q) => q !== p);
+    const cal = calibrate(others);
+    const c = cal.byCategory.get(p.category ?? 'Uncategorised');
+    const multiple = c?.multiple ?? cal.globalMultiple;
+    const lowM = c?.low ?? cal.globalLow;
+    const highM = c?.high ?? cal.globalHigh;
+    const predicted = p.tvl_usd * multiple;
+    errors.push(Math.abs(Math.log(predicted / p.mcap_usd!)));
+    predictedAll.push(predicted);
+    actualAll.push(p.mcap_usd!);
+  }
+  const rankOf = (xs: number[]): number[] => {
+    const order = xs.map((_, i) => i).sort((a, b) => xs[a]! - xs[b]!);
+    const r = new Array<number>(xs.length);
+    order.forEach((idx, pos) => { r[idx] = pos; });
+    return r;
+  };
+  const rp = rankOf(predictedAll), ra = rankOf(actualAll), n = traded.length;
+  const spearman = 1 - (6 * rp.reduce((a, v, i) => a + (v - ra[i]!) ** 2, 0)) / (n * (n * n - 1));
+  const within = (x: number): number =>
+    Math.round((100 * errors.filter((e) => e <= Math.log(x)).length) / Math.max(1, errors.length));
+  return {
+    tested: errors.length,
+    median_error_x: Math.round(Math.exp(median(errors)) * 100) / 100,
+    within_2x_pct: within(2),
+    within_4x_pct: within(4),
+    rank_correlation: Math.round(spearman * 100) / 100,
+    note: 'Leave-one-out: each traded protocol priced from the others, then compared with its real market cap.',
+  };
+}
+
+/** Why this multiple, what could trigger a launch, what could break the thesis. */
+export function reasoning(
+  p: Protocol, cat: string, samples: number, multiple: number, globalMultiple: number,
+  age: number | null, watchlist: boolean,
+): { why: string; catalysts: string[]; risks: string[] } {
+  const why = samples > 0
+    ? `${cat} tokens that already trade carry a median market cap of ${multiple.toFixed(2)}x their TVL ` +
+      `(${samples} traded peer${samples === 1 ? '' : 's'}, shrunk toward the global median ${globalMultiple.toFixed(2)}x ` +
+      `so a thin category cannot shout). ${p.name} is priced at that observed rate, not at a number picked for it.`
+    : `No ${cat} token trades in this snapshot, so ${p.name} is priced at the global median ` +
+      `${globalMultiple.toFixed(2)}x TVL across all traded protocols — the widest honest prior, and the ` +
+      `uncertainty range below is correspondingly wide.`;
+  const catalysts: string[] = [];
+  if (watchlist) catalysts.push(`Scale: ${money(p.tvl_usd)} TVL already clears the $50M watchlist floor, so a launch would price off a real deposit base, not a promise.`);
+  else catalysts.push(`Early entry: ${money(p.tvl_usd)} TVL is below the $50M floor, so positioning now is cheaper in attention terms than after it crosses — if it crosses.`);
+  if (p.change_7d !== null && p.change_7d > 3) catalysts.push(`Momentum: TVL grew ${p.change_7d.toFixed(1)}% in seven days; a growing deposit base is a growing future claimant base, and teams launch into growth.`);
+  if (age !== null && age >= 12) catalysts.push(`Seasoning: tracked ${Math.round(age)} months with still no token recorded — it has survived a full cycle tokenless, which separates it from launch-and-die projects.`);
+  if (p.chains.length >= 3) catalysts.push(`Distribution: live on ${p.chains.length} chains (${p.chains.slice(0, 4).join(', ')}), so a token would inherit users on several networks at once.`);
+  if (samples >= 5) catalysts.push(`Category precedent: ${samples} ${cat} peers already trade a token, so the category's playbook — and its pricing — is established.`);
+  if (catalysts.length < 2) catalysts.push('A points, quests or governance announcement from the team would be the usual first public signal; none is in this snapshot, which is why the farm plan starts with product use.');
+  const risks: string[] = [];
+  risks.push('No launch is promised: the snapshot records no token, and a protocol can run tokenless forever or reward equity holders instead of users.');
+  if (p.change_7d !== null && p.change_7d < -3) risks.push(`TVL fell ${Math.abs(p.change_7d).toFixed(1)}% in seven days; if the deposit base keeps melting, both the implied value and any snapshot weight melt with it.`);
+  if (age !== null && age < 6) risks.push(`Young: only ${Math.max(1, Math.round(age))} month${age < 1.5 ? '' : 's'} tracked. Most young protocols die quietly, hence the seasoning discount already in the price.`);
+  if (samples < 3) risks.push(`Thin calibration: ${samples} traded peer${samples === 1 ? '' : 's'} in ${cat}, so the multiple leans on the global median and the range is wide. Treat the point estimate as the middle of a guess.`);
+  if (p.chains.length === 1) risks.push(`Single-chain (${p.chains[0]}): one network's outage, exploit or incentive cliff hits the whole deposit base at once.`);
+  risks.push('Smart-contract and depeg risk sit on the farm capital itself, separate from whether a token ever comes.');
+  return { why, catalysts: catalysts.slice(0, 4), risks: risks.slice(0, 4) };
+}
+
 /** Concrete, category-aware farm plan with cost and time on every step. */
 export function farmPlan(p: Protocol, implied: number): { steps: string[]; cost: number; weeks: number } {
   const cat = p.category ?? 'Uncategorised';
@@ -209,10 +325,19 @@ export function farmPlan(p: Protocol, implied: number): { steps: string[]; cost:
   };
   const first = core[cat] ??
     `Use ${p.name}'s core product on ${chain} with $${stake} of real capital and keep it there for ${weeks} weeks; a launch snapshot reads its own product's ledger, so duration in the product beats any social task. Cost: $${stake} capital plus ~$2 gas; time: 15 minutes to set up.`;
+  const shareBps = (stake / p.tvl_usd) * 10000;
+  const shareText = shareBps >= 1
+    ? `${shareBps.toFixed(1)} basis points of its ${money(p.tvl_usd)} TVL`
+    : `${(shareBps * 100).toFixed(2)} hundredths of a basis point of its ${money(p.tvl_usd)} TVL — small, so duration and activity must do the work that size cannot`;
+  const secondChain = p.chains.length > 1
+    ? `Repeat a smaller version on a second chain it supports (${p.chains[1]}): bridge or buy $50-100 there and use the product once a fortnight. Multi-chain snapshots often read each network separately, and ${p.name} runs on ${p.chains.length} chains. Cost: $50-100 extra capital plus ~$3-8 bridging and gas; time: 20 minutes.`
+    : `Set a weekly ${p.chains[0] ?? 'on-chain'} activity rhythm instead of one deposit: one genuine product action a week for ${weeks} weeks, each logged on-chain. A streak of ${weeks} weekly actions is a signal a single deposit is not. Cost: roughly $1-3 gas a week; time: 5 minutes a week.`;
   const steps = [
     first,
+    `Know your weight: $${stake} is ${shareText}. If a launch allocated pro-rata to deposits, that share — not the headline ${money(implied)} — is what sizes your slice, so top up only if you would hold the position anyway.`, 
     `Use a fresh wallet you control and keep the position in it for the full ${weeks} weeks; moving funds between wallets resets the history a snapshot would see. One wallet, one protocol, no Sybil splitting — teams filter that out and it risks the whole allocation.`,
     `Do the cheap identity layer once: link the wallet wherever ${p.name} offers a profile, points page or quest board, and complete any official quests (typically 30-60 minutes total, $0). Skip unofficial "claim" sites — if a page asks for a seed phrase or an approval to spend, it is a drainer.`,
+    secondChain,
     `Show up where the team can see you: join the official Discord or forum, make two or three genuinely useful posts over ${weeks} weeks (a bug report, a vault question with numbers), and vote in any governance poll open to non-token holders. Time: about 10 minutes a week, cost $0.`,
     `Size the bet honestly: this board implies ${money(implied)} if a token launched at today's record, but no launch is promised. Treat the $${stake} as capital at risk for ${weeks} weeks, set a calendar check every fortnight, and exit if TVL falls more than 40% from ${money(p.tvl_usd)} or the team announces no token.`,
   ];
@@ -227,7 +352,10 @@ export interface Radar {
   traded_count: number;
   global_multiple: number;
   rows: Row[];
-  calibration: { category: string; multiple: number; raw_median: number; samples: number }[];
+  calibration: { category: string; multiple: number; low: number; high: number; raw_median: number; samples: number }[];
+  validation: Validation;
+  totals: { board_value_usd: number; watchlist_value_usd: number; top10_share_pct: number; rising: number };
+  traded_points: { name: string; category: string; tvl_usd: number; ratio: number }[];
   traded_examples: { name: string; symbol: string; tvl_usd: number; mcap_usd: number; ratio: number }[];
 }
 
@@ -241,12 +369,17 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     const cat = p.category ?? 'Uncategorised';
     const c = cal.byCategory.get(cat);
     const multiple = c?.multiple ?? cal.globalMultiple;
+    const lowM = c?.low ?? cal.globalLow;
+    const highM = c?.high ?? cal.globalHigh;
     const age = ageMonths(p, snapshot.as_of);
     const mom = momentum(p.change_7d);
     const sea = seasoning(age);
     const bre = breadth(p.chains);
     const implied = Math.max(1, Math.round(p.tvl_usd * multiple * mom * sea * bre));
-    return { p, cat, multiple, samples: c?.samples ?? 0, age, mom, sea, bre, implied };
+    const base = p.tvl_usd * mom * sea * bre;
+    return { p, cat, multiple, samples: c?.samples ?? 0, age, mom, sea, bre, implied,
+      valueLow: Math.max(1, Math.round(base * Math.min(lowM, multiple))),
+      valueHigh: Math.max(1, Math.round(base * Math.max(highM, multiple))) };
   });
   scored.sort((a, b) => b.implied - a.implied || b.p.tvl_usd - a.p.tvl_usd || a.p.slug.localeCompare(b.p.slug));
   const board: Row[] = scored.slice(0, 200).map((s, i) => {
@@ -276,6 +409,15 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
           ? `, the ${s.cat} median shrunk toward the global median (${s.samples} traded peer${s.samples === 1 ? '' : 's'})`
           : ', the global median (no traded peer in this category)') +
         `, momentum x${s.mom.toFixed(2)}, seasoning x${s.sea.toFixed(2)}, breadth x${s.bre.toFixed(2)}.`,
+      value_low_usd: s.valueLow,
+      value_high_usd: s.valueHigh,
+      ...(() => { const r = reasoning(s.p, s.cat, s.samples, s.multiple, cal.globalMultiple, s.age, watch.has(s.p.slug));
+        return { why_multiple: r.why, catalysts: r.catalysts, risks: r.risks }; })(),
+      comparables: (cal.tradedByCategory.get(s.cat) ?? [])
+        .slice().sort((a, b) => Math.abs(Math.log(a.tvl_usd / s.p.tvl_usd)) - Math.abs(Math.log(b.tvl_usd / s.p.tvl_usd)))
+        .slice(0, 3)
+        .map((q) => ({ name: q.name, symbol: q.symbol!, tvl_usd: q.tvl_usd, mcap_usd: q.mcap_usd!,
+          ratio: Math.round((q.mcap_usd! / q.tvl_usd) * 1000) / 1000 })),
       farm_cost_usd: plan.cost,
       farm_weeks: plan.weeks,
     };
@@ -309,9 +451,21 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     global_multiple: Math.round(cal.globalMultiple * 1000) / 1000,
     rows: board,
     calibration: [...cal.byCategory.entries()]
-      .map(([category, v]) => ({ category, multiple: Math.round(v.multiple * 1000) / 1000, raw_median: Math.round(v.rawMedian * 1000) / 1000, samples: v.samples }))
+      .map(([category, v]) => ({ category, multiple: Math.round(v.multiple * 1000) / 1000, low: Math.round(v.low * 1000) / 1000, high: Math.round(v.high * 1000) / 1000, raw_median: Math.round(v.rawMedian * 1000) / 1000, samples: v.samples }))
       .sort((a, b) => b.samples - a.samples),
     traded_examples: traded,
+    validation: validate(snapshot.protocols),
+    totals: {
+      board_value_usd: board.reduce((a, r) => a + r.implied_value_usd, 0),
+      watchlist_value_usd: board.filter((r) => r.watchlist).reduce((a, r) => a + r.implied_value_usd, 0),
+      top10_share_pct: Math.round((1000 * board.slice(0, 10).reduce((a, r) => a + r.implied_value_usd, 0)) /
+        Math.max(1, board.reduce((a, r) => a + r.implied_value_usd, 0))) / 10,
+      rising: board.filter((r) => (r.change_7d ?? 0) > 0).length,
+    },
+    traded_points: snapshot.protocols
+      .filter((q) => q.symbol !== null && q.mcap_usd !== null && q.tvl_usd > 0)
+      .map((q) => ({ name: q.name, category: q.category ?? 'Uncategorised', tvl_usd: q.tvl_usd,
+        ratio: Math.round((q.mcap_usd! / q.tvl_usd) * 10000) / 10000 })),
   };
   return { board, radar };
 }

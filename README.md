@@ -18,10 +18,22 @@ trades are shown separately as the calibration set, never ranked. The
 40-protocol watchlist is covered in full; the board adds the strongest
 pre-token protocols below the $50M floor, because early is where farming pays.
 
-**Dashboard.** Static, no network: ranked board with search, category, chain,
-tier, watchlist and rising-TVL filters, sortable columns, and a detail view
-per protocol showing exactly how its value is built and the farm plan with
-capital at risk and minimum hold.
+Every row also carries an uncertainty range: the interquartile spread of
+traded peers in its category, shrunk the same way, so the point estimate is
+never pretending to a precision the calibration set does not have. The model
+backtests itself leave-one-out on the traded set (rank correlation, share
+within 2x, median level error) and prints the report card on the page:
+levels are orders of magnitude, ranks are the signal.
+
+**Dashboard.** Static, no network: a hero strip of the five biggest implied
+launches with ranges and headline totals, ranked board with search, category,
+chain, tier, watchlist and rising-TVL filters, sortable columns, and a
+detail view per protocol showing the range bar, why this multiple, launch
+catalysts, risks, comparable traded peers nearest by TVL, exactly how its
+value is built, and a seven-step farm plan with capital at risk, share of
+TVL, second-chain activity and minimum hold. The calibration section plots
+every traded protocol (TVL against mcap/TVL, log-log) against the global
+median line.
 
 ## Run it
 
