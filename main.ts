@@ -1,8 +1,11 @@
-// Token Launch Radar entrypoint (Node 22, standard library only).
-// Reads the sealed DefiLlama snapshot, ranks pre-token protocols by implied
-// launch value (lib/model.ts), writes board.json + dashboard data, copies the
-// static dashboard and screenshots, and writes dossier.json via the vendored
-// make.fun library. Deterministic: same snapshot in, same bytes out.
+// Token Launch Radar v3 entrypoint (Node 22, standard library only).
+// Reads the sealed snapshot, ranks pre-token protocols by expected value
+// (Huber size-curve launch value x peer-record token odds, lib/model.ts),
+// writes board.json + dashboard data, copies the static dashboard and
+// screenshots, and writes dossier.json via the vendored make.fun library.
+// Deterministic: same snapshot in, same bytes out. Evidence (walk-forward,
+// held-out odds, placebos, bootstrap) is computed in lib/model.ts and shown
+// on the dashboard cover, so the entry argues from tests, not assertions.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -62,7 +65,9 @@ if (shots.length < 3) {
 
 const dossier = buildDossier(out, { text_max_bytes: 65_536 });
 writeFileSync(join(out, 'dossier.json'), dossier);
+const ev = radar.evidence;
 process.stdout.write(
-  `token radar: ${board.length} rows, watchlist ${snapshot.watchlist.length} covered, ` +
+  `token radar v3: ${ev.universe} accounted, ${board.length} ranked, watchlist ${snapshot.watchlist.length} covered, ` +
+  `WF x${ev.wf_median_err_x.toFixed(2)}, odds Brier ${ev.odds_brier.toFixed(3)}/AUC ${ev.odds_auc.toFixed(3)}, ` +
   `top ${board[0]!.name} $${board[0]!.implied_value_usd.toLocaleString('en-US')}, dossier ${dossier.length} bytes\n`,
 );
