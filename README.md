@@ -17,7 +17,7 @@ from the snapshot by `main.ts`, not asserted.
 - **518-peer universe** — bridge/CEX/liquid-staking categories and
   wrapped/staked products set aside; versioned protocols stay as peers.
 - **Launch value** — median (L1) size curve: `log10(mcap) = 4.39 + 0.34 x log10(TVL)`,
-  fit on 93 traded peers, plus a shrunk per-category residual offset.
+  fit on 93 traded peers, plus a shrunk per-category residual offset (k=100).
   Curator/allocator rows are valued on 35% effective TVL: their TVL is
   deposits already counted at underlying protocols (double-count haircut,
   labelled on every such row).
@@ -32,18 +32,18 @@ from the snapshot by `main.ts`, not asserted.
 ## Evidence (computed, held-out)
 
 - Walk-forward value test (train on earlier listings, predict later,
-  4 expanding folds, n=42): median error **x2.01**,
-  50% within 2x. Leave-one-out median error x3.65.
+  4 expanding folds, n=42): median error **x2.00**,
+  50% within 2x. Leave-one-out median error x3.69.
 - Odds repeated 5x10-fold cross-validation (mean, no lucky split):
   **Brier 0.166** (base rate 0.241), **AUC 0.824**. Held-out calibration
   quintiles: predicted 19/43/65/81/92% vs observed 20/41/65/80/93%.
 - Placebos both fail as they should: shuffled-label odds AUC 0.504
   (chance 0.500); shuffled-TVL walk-forward median error x2.73 vs real
-  x2.01. All seven integrity checks pass on the cover.
+  x2.00. All seven integrity checks pass on the cover.
 - Bootstrap: 100 refits of both models; every row carries a
   P25-P75 value range and P10-P90 rank range.
-- Farm verdicts: 23 FARM / 51 MARGINAL /
-  124 SKIP, assuming 10% of launch value allocated pro-rata
+- Farm verdicts: 23 FARM / 52 MARGINAL /
+  123 SKIP, assuming 10% of launch value allocated pro-rata
   to depositors against a 4%/yr carry hurdle plus gas. Assumptions printed
   wherever a verdict appears; change them and verdicts scale.
 

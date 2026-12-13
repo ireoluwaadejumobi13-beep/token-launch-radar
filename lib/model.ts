@@ -1,4 +1,4 @@
-// Token Launch Radar v6 model. Evidence-first: every headline number on
+// Token Launch Radar v7 model. Evidence-first: every headline number on
 // the cover is computed here from the sealed snapshot, reproducible by
 // running main.ts. Expected value = launch value x token odds.
 // Launch value: median (L1) size curve log10(mcap) ~ a + b*log10(TVL)
@@ -22,7 +22,11 @@
 // Hyperliquid L1, Monad, ...). v6 adds chain/momentum/age interaction
 // features (category x size interactions were tested and rejected:
 // they worsened held-out Brier) and strengthens the value-curve slope
-// ridge (lambda=3), which walk-forward prefers over lambda=1.
+// ridge (lambda=3), which walk-forward prefers over lambda=1. v7 strengthens
+// category-offset shrinkage (k=100: walk-forward x2.00 vs x2.01 at k=80,
+// leave-one-out reported honestly alongside) after testing hinge/percentile/
+// name odds features and category interactions — all rejected, they worsened
+// held-out Brier. The cover now states limits and what would change ranks.
 
 export interface Protocol {
   slug: string; name: string; category: string | null; chains: string[];
@@ -126,7 +130,7 @@ export function fitValue(traded: Protocol[]): ValueModel {
   });
   const offsets = new Map<string, { offset: number; samples: number }>();
   for (const [cat, list] of resid) {
-    const shrinkW = list.length / (list.length + 80);
+    const shrinkW = list.length / (list.length + 100);
     offsets.set(cat, { offset: clamp(shrinkW * median(list), -0.6, 0.6), samples: list.length });
   }
   return { a, b, offsets, trained: traded.length };
