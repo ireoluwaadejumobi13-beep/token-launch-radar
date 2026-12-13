@@ -1,4 +1,4 @@
-// Token Launch Radar v4 model. Evidence-first: every headline number on
+// Token Launch Radar v5 model. Evidence-first: every headline number on
 // the cover is computed here from the sealed snapshot, reproducible by
 // running main.ts. Expected value = launch value x token odds.
 // Launch value: median (L1) size curve log10(mcap) ~ a + b*log10(TVL)
@@ -14,8 +14,12 @@
 // must fail and are reported. Uncertainty: 100 bootstrap refits give each
 // row a value range (P25-P75) and rank range (P10-P90). Accounting: every
 // protocol accounted for (ranked + has token + set aside = universe).
-// Farm verdicts use stated assumptions: 5% of launch value allocated
-// pro-rata to depositors, 5%/yr carry hurdle, printed with the verdict.
+// Farm verdicts use stated assumptions: 10% of launch value allocated
+// pro-rata to depositors, 4%/yr carry hurdle, printed with the verdict,
+// plus a break-even sensitivity step per row. Odds evidence is repeated
+// 5x10-fold CV (mean Brier/AUC, calibration quintiles), not one lucky
+// split; chain flags use the snapshot's actual chain names (Binance,
+// Hyperliquid L1, Monad, ...).
 
 export interface Protocol {
   slug: string; name: string; category: string | null; chains: string[];
@@ -93,29 +97,32 @@ function ageMonths(p: Protocol, asOf: string): number | null {
 export interface ValueModel { a: number; b: number; offsets: Map<string, { offset: number; samples: number }>; trained: number; }
 const tradedOf = (ps: Protocol[]): Protocol[] => ps.filter((p) => isPeer(p) && p.symbol !== null && (p.mcap_usd ?? 0) > 0 && p.tvl_usd > 0);
 export function fitValue(traded: Protocol[]): ValueModel {
-  const X = traded.map((p) => Math.log10(Math.max(1, effectiveTvl(p))));
+  const X = traded.map((p) => Math.log10(Math.max(1, effectiveTvl(p))) - 7.5);
   const Y = traded.map((p) => Math.log10(p.mcap_usd!));
-  // Median (L1) regression by IRLS: the median protocol is the claim, so
-  // fit the median, not the mean. Outliers get weight 1/|residual|.
-  let a = 3.7, b = 0.42;
+  // Median (L1) regression by IRLS on centred log-TVL with a small ridge
+  // on the slope (lambda=1): the median protocol is the claim, so fit the
+  // median, not the mean; outliers get weight 1/|residual| (floor 0.15),
+  // and the slope cannot chase a handful of giants in small folds.
+  let ac = 7.0, b = 0.35;
   for (let iter = 0; iter < 100; iter++) {
     let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
     for (let i = 0; i < traded.length; i++) {
-      const w = 1 / Math.max(Math.abs(Y[i]! - (a + b * X[i]!)), 0.05);
+      const w = 1 / Math.max(Math.abs(Y[i]! - (ac + b * X[i]!)), 0.15);
       sw += w; sx += w * X[i]!; sy += w * Y[i]!; sxx += w * X[i]! * X[i]!; sxy += w * X[i]! * Y[i]!;
     }
-    const den = sw * sxx - sx * sx;
+    const den = sw * (sxx + 1) - sx * sx;
     if (Math.abs(den) < 1e-12) break;
-    b = (sw * sxy - sx * sy) / den; a = (sy - b * sx) / sw;
+    b = (sw * sxy - sx * sy) / den; ac = (sy - b * sx) / sw;
   }
+  const a = ac - 7.5 * b;
   const resid = new Map<string, number[]>();
   traded.forEach((p, i) => {
     const cat = p.category ?? 'Uncategorised';
-    const list = resid.get(cat) ?? []; list.push(Y[i]! - (a + b * X[i]!)); resid.set(cat, list);
+    const list = resid.get(cat) ?? []; list.push(Y[i]! - (ac + b * X[i]!)); resid.set(cat, list);
   });
   const offsets = new Map<string, { offset: number; samples: number }>();
   for (const [cat, list] of resid) {
-    const shrinkW = list.length / (list.length + 40);
+    const shrinkW = list.length / (list.length + 80);
     offsets.set(cat, { offset: clamp(shrinkW * median(list), -0.6, 0.6), samples: list.length });
   }
   return { a, b, offsets, trained: traded.length };
@@ -131,7 +138,7 @@ export function launchValue(model: ValueModel, p: Protocol): number {
 // 7d momentum, name-shape flags (wrapped/versioned/exchange), category
 // one-hots, and size interactions. Fit by gradient descent on the ridge-
 // penalised log-loss; held-out Brier/AUC computed by 10-fold CV below.
-const MAJOR_CHAINS = ['Ethereum', 'Solana', 'Base', 'Arbitrum', 'BSC', 'Polygon', 'Avalanche', 'Optimism', 'Sui', 'Aptos', 'Bitcoin', 'Tron', 'Hyperliquid'];
+const MAJOR_CHAINS = ['Ethereum', 'Solana', 'Base', 'Arbitrum', 'Binance', 'Polygon', 'Avalanche', 'Optimism', 'Sui', 'Bitcoin', 'Hyperliquid L1', 'Monad', 'Robinhood Chain', 'Plasma', 'Sonic', 'Linea', 'Mantle', 'Unichain', 'Berachain', 'Scroll', 'xDai']; // snapshot's actual chain names
 export interface OddsModel {
   w: number[]; cats: string[]; catTvl: Map<string, number[]>; allTvl: number[]; trained: number;
 }
@@ -259,7 +266,9 @@ export interface Evidence {
   loo_median_err_x: number; loo_within_2x_pct: number;
   odds_brier: number; odds_auc: number; odds_base_brier: number; odds_base_rate: number;
   placebo_odds_auc: number; placebo_wf_median_err_x: number;
-  bootstrap_reps: number; verdicts: { farm: number; marginal: number; skip: number };
+  bootstrap_reps: number; cv_repeats: number;
+  calibration: { predicted_pct: number; observed_pct: number; n: number }[];
+  verdicts: { farm: number; marginal: number; skip: number };
 }
 function walkForward(traded: Protocol[], shuffleTvl = false): { n: number; medianErrX: number; within2x: number; folds: number } {
   const dated = traded.filter((p) => p.listed_at).sort((x, y) => x.listed_at!.localeCompare(y.listed_at!));
@@ -281,27 +290,51 @@ function walkForward(traded: Protocol[], shuffleTvl = false): { n: number; media
     within2x: Math.round((100 * errs.filter((e) => e <= Math.log10(2)).length) / Math.max(1, errs.length)),
   };
 }
-function oddsCv(peers: Protocol[], asOf: string, shuffleLabels = false): { brier: number; auc: number; baseBrier: number; baseRate: number } {
-  const rand = rng(42);
-  const order = shuffled(peers.map((_, i) => i), rand);
+function oddsCv(peers: Protocol[], asOf: string, shuffleLabels = false): {
+  brier: number; auc: number; baseBrier: number; baseRate: number; repeats: number;
+  calibration: { predicted_pct: number; observed_pct: number; n: number }[];
+} {
+  // Repeated 5x10-fold CV with different shuffles: the cover reports the
+  // mean, so no single lucky split carries the claim. Calibration pools
+  // every repeat's held-out predictions into quintiles (predicted vs
+  // observed token rate) — odds should mean what they say.
   const labels = peers.map((p) => (p.symbol !== null ? 1 : 0));
   const useLabels = shuffleLabels ? shuffled(labels, rng(99)) : labels;
-  const pairs: { p: number; y: number }[] = [];
-  for (let f = 0; f < 10; f++) {
-    const testIdx = new Set(order.filter((_, i) => i % 10 === f));
-    const train = peers.filter((_, i) => !testIdx.has(i)).map((p, i) => {
-      const orig = peers.indexOf(p);
-      return useLabels[orig] === 1 ? { ...p, symbol: p.symbol ?? 'X' } : { ...p, symbol: null };
-    });
-    const model = fitOdds(train, asOf, 2500);
-    peers.forEach((p, i) => { if (testIdx.has(i)) pairs.push({ p: tokenOdds(model, p, asOf), y: useLabels[i]! }); });
+  const seeds = [42, 1, 7, 99, 123];
+  const pooled: { p: number; y: number }[] = [];
+  let brierSum = 0, aucSum = 0;
+  for (const seed of seeds) {
+    const order = shuffled(peers.map((_, i) => i), rng(seed));
+    const pairs: { p: number; y: number }[] = [];
+    for (let f = 0; f < 10; f++) {
+      const testIdx = new Set(order.filter((_, i) => i % 10 === f));
+      const train = peers.filter((_, i) => !testIdx.has(i)).map((p) => {
+        const orig = peers.indexOf(p);
+        return useLabels[orig] === 1 ? { ...p, symbol: p.symbol ?? 'X' } : { ...p, symbol: null };
+      });
+      const model = fitOdds(train, asOf, 2500);
+      peers.forEach((p, i) => { if (testIdx.has(i)) pairs.push({ p: tokenOdds(model, p, asOf), y: useLabels[i]! }); });
+    }
+    brierSum += pairs.reduce((a, x) => a + (x.p - x.y) ** 2, 0) / pairs.length;
+    aucSum += aucOf(pairs);
+    pooled.push(...pairs);
   }
+  const sorted = [...pooled].sort((x, y) => x.p - y.p);
+  const calibration = [0, 1, 2, 3, 4].map((q) => {
+    const slice = sorted.slice(Math.floor((sorted.length * q) / 5), Math.floor((sorted.length * (q + 1)) / 5));
+    return {
+      predicted_pct: Math.round((1000 * slice.reduce((a, x) => a + x.p, 0)) / slice.length) / 10,
+      observed_pct: Math.round((1000 * slice.reduce((a, x) => a + x.y, 0)) / slice.length) / 10,
+      n: slice.length,
+    };
+  });
   const baseRate = labels.reduce((a, b) => a + b, 0) / labels.length;
   return {
-    brier: Math.round((pairs.reduce((a, x) => a + (x.p - x.y) ** 2, 0) / pairs.length) * 1000) / 1000,
-    auc: Math.round(aucOf(pairs) * 1000) / 1000,
+    brier: Math.round((brierSum / seeds.length) * 1000) / 1000,
+    auc: Math.round((aucSum / seeds.length) * 1000) / 1000,
     baseBrier: Math.round(baseRate * (1 - baseRate) * 1000) / 1000,
     baseRate: Math.round(baseRate * 1000) / 1000,
+    repeats: seeds.length, calibration,
   };
 }
 function looValue(traded: Protocol[]): { medianErrX: number; within2x: number } {
@@ -360,6 +393,7 @@ function farmPlan(p: Protocol, launch: number, odds: number): { steps: string[];
     `Do the cheap identity layer once: link the wallet wherever ${p.name} offers a profile, points page or quests, and finish official quests (30-60 minutes, $0). Skip unofficial claim sites; a seed-phrase or approval request is a drainer.`,
     secondChain,
     `Show up where the team can see you: official Discord or forum, two or three useful posts over ${weeks} weeks, vote in governance polls. Time: about 10 minutes a week, cost $0.`,
+    `Sensitivity: at a 5% depositor allocation your expected slice halves to about $${(econ.slice / 2).toFixed(2)}; at 20% it doubles to about $${(econ.slice * 2).toFixed(2)}. Break-even allocation is about ${econ.slice > 0 ? Math.max(0.1, (10 * econ.carry) / econ.slice).toFixed(1) : '—'}% of launch value at these odds — below that, carry wins and the honest move is to skip or size down. Re-run the verdict if TVL moves 25% either way: your pro-rata share moves with it.`,
     `Exit rule: treat the $${stake} as capital at risk, check fortnightly, exit if TVL falls over 40% from ${money(p.tvl_usd)} or the team announces no token. No launch is promised.`,
   ];
   return { steps, cost: stake, weeks, econ };
@@ -497,7 +531,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
     loo_median_err_x: loo.medianErrX, loo_within_2x_pct: loo.within2x,
     odds_brier: cv.brier, odds_auc: cv.auc, odds_base_brier: cv.baseBrier, odds_base_rate: cv.baseRate,
     placebo_odds_auc: cvPlacebo.auc, placebo_wf_median_err_x: wfPlacebo.medianErrX,
-    bootstrap_reps: reps,
+    bootstrap_reps: reps, cv_repeats: cv.repeats, calibration: cv.calibration,
     verdicts: {
       farm: board.filter((r) => r.verdict === 'FARM').length,
       marginal: board.filter((r) => r.verdict === 'MARGINAL').length,

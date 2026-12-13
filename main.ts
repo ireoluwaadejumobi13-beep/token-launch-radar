@@ -1,4 +1,4 @@
-// Token Launch Radar v4 entrypoint (Node 22, standard library only).
+// Token Launch Radar v5 entrypoint (Node 22, standard library only).
 // Reads the sealed snapshot, ranks pre-token protocols by expected value
 // (median size-curve launch value x 518-peer token odds, lib/model.ts),
 // writes board.json + dashboard data, copies the static dashboard and
@@ -67,8 +67,8 @@ const dossier = buildDossier(out, { text_max_bytes: 65_536 });
 writeFileSync(join(out, 'dossier.json'), dossier);
 const ev = radar.evidence;
 process.stdout.write(
-  `token radar v4: ${ev.universe} accounted, ${board.length} ranked, watchlist ${snapshot.watchlist.length} covered, ` +
-  `${ev.peers_trained}-peer odds Brier ${ev.odds_brier.toFixed(3)}/AUC ${ev.odds_auc.toFixed(3)}, WF x${ev.wf_median_err_x.toFixed(2)}, ` +
+  `token radar v5: ${ev.universe} accounted, ${board.length} ranked, watchlist ${snapshot.watchlist.length} covered, ` +
+  `${ev.peers_trained}-peer odds (repeated CV) Brier ${ev.odds_brier.toFixed(3)}/AUC ${ev.odds_auc.toFixed(3)}, WF x${ev.wf_median_err_x.toFixed(2)}, ` +
   `${ev.verdicts.farm} FARM/${ev.verdicts.marginal} MARGINAL/${ev.verdicts.skip} SKIP, ` +
   `top ${board[0]!.name} $${board[0]!.implied_value_usd.toLocaleString('en-US')}, dossier ${dossier.length} bytes\n`,
 );

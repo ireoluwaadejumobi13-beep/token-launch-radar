@@ -29,7 +29,7 @@
     [E.universe, 'protocols accounted for'],
     [E.ranked + ' ranked', E.has_token + ' has token · ' + E.set_aside + ' set aside'],
     ['WF x' + E.wf_median_err_x.toFixed(2), 'walk-forward median error, n=' + E.wf_n],
-    ['Brier ' + E.odds_brier.toFixed(3), 'odds AUC ' + E.odds_auc.toFixed(3) + ' held-out'],
+    ['Brier ' + E.odds_brier.toFixed(3), 'odds AUC ' + E.odds_auc.toFixed(3) + ' repeated CV'],
   ].map(function (s) { return '<div class="stat"><b>' + s[0] + '</b><span>' + s[1] + '</span></div>'; }).join('');
   $('asof').textContent = R.as_of;
 
@@ -63,9 +63,10 @@
     'Accounting: ' + E.ranked + ' ranked + ' + E.has_token + ' already has a token + ' + E.set_aside + ' set aside (wrapped/staked/bridge/CEX/versioned) = ' + E.universe + ' protocols, every one accounted for. Watchlist ' + R.watchlist_count + '/' + R.watchlist_count + ' covered.</p>' +
     '<div class="cols">' +
     '<div><b>Walk-forward value test</b>Train on protocols listed earlier, predict later ones (' + E.wf_folds + ' expanding folds, n=' + E.wf_n + '): median error x' + E.wf_median_err_x.toFixed(2) + ', ' + E.wf_within_2x_pct + '% within 2x. Leave-one-out median error x' + E.loo_median_err_x.toFixed(2) + '.</div>' +
-    '<div><b>Held-out odds test</b>10-fold CV: Brier ' + E.odds_brier.toFixed(3) + ' vs base-rate ' + E.odds_base_brier.toFixed(3) + ', AUC ' + E.odds_auc.toFixed(3) + '. Odds are peer-record probabilities, not promises.</div>' +
+     '<div><b>Held-out odds test</b>Repeated ' + E.cv_repeats + 'x10-fold CV (mean, no lucky split): Brier ' + E.odds_brier.toFixed(3) + ' vs base-rate ' + E.odds_base_brier.toFixed(3) + ', AUC ' + E.odds_auc.toFixed(3) + '. Odds are peer-record probabilities, not promises.</div>' +
     '<div><b>Placebos must fail</b>Shuffled-label odds AUC ' + E.placebo_odds_auc.toFixed(3) + ' (chance = 0.500). Shuffled-TVL walk-forward median error x' + E.placebo_wf_median_err_x.toFixed(2) + ' vs real x' + E.wf_median_err_x.toFixed(2) + ' — reported either way.</div>' +
-    '<div><b>Bootstrap uncertainty</b>' + E.bootstrap_reps + ' refits of both models: every row carries a P25-P75 value range and P10-P90 rank range. Farm verdicts assume 10% of launch value to depositors pro-rata vs 4%/yr carry.</div>' +
+    '<div><b>Bootstrap uncertainty</b>' + E.bootstrap_reps + ' refits of both models: every row carries a P25-P75 value range and P10-P90 rank range. Farm verdicts assume 10% of launch value to depositors pro-rata vs 4%/yr carry, with break-even sensitivity per row.</div>' +
+    '<div><b>Odds calibration (held-out quintiles)</b>' + E.calibration.map(function (c) { return 'predicted ' + c.predicted_pct.toFixed(0) + '% → observed ' + c.observed_pct.toFixed(0) + '%'; }).join(' · ') + '. Odds mean what they say, or the cover shows it.</div>' +
     '</div>' +
     '<div class="integrity">' + R.integrity.map(function (c) {
       return '<span class="ichip' + (c.pass ? ' ok' : ' bad') + '">' + (c.pass ? '✓ ' : '✗ ') + esc(c.check) + ' — ' + esc(c.detail) + '</span>';
@@ -203,7 +204,7 @@
     '<div class="validGrid">' +
       '<div><b>' + R.validation.tested + '</b><span>traded protocols backtested leave-one-out</span></div>' +
        '<div><b>x' + E.wf_median_err_x.toFixed(2) + '</b><span>walk-forward median error (train past, predict future, n=' + E.wf_n + ')</span></div>' +
-       '<div><b>' + E.odds_brier.toFixed(3) + ' / ' + E.odds_auc.toFixed(3) + '</b><span>odds Brier / AUC, 10-fold held-out (base Brier ' + E.odds_base_brier.toFixed(3) + ')</span></div>' +
+       '<div><b>' + E.odds_brier.toFixed(3) + ' / ' + E.odds_auc.toFixed(3) + '</b><span>odds Brier / AUC, repeated 5x10-fold held-out (base Brier ' + E.odds_base_brier.toFixed(3) + ')</span></div>' +
        '<div><b>' + E.placebo_odds_auc.toFixed(3) + '</b><span>placebo shuffled-label AUC (chance 0.500) — the real ' + E.odds_auc.toFixed(3) + ' is signal</span></div>' +
     '</div>' +
     '<p>' + esc(R.validation.note) + ' The dispersion is the point: traded mcap/TVL ratios span orders of magnitude, ' +
