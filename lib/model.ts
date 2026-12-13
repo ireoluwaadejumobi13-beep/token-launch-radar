@@ -89,7 +89,7 @@ function ageMonths(p: Protocol, asOf: string): number | null {
   return Number.isFinite(ms) ? Math.max(0, ms / (30.44 * 24 * 3600 * 1000)) : null;
 }
 
-// ---- value model: Huber size curve + shrunk category offset ----
+// ---- value model: median (L1) size curve + shrunk category offset ----
 export interface ValueModel { a: number; b: number; offsets: Map<string, { offset: number; samples: number }>; trained: number; }
 const tradedOf = (ps: Protocol[]): Protocol[] => ps.filter((p) => isPeer(p) && p.symbol !== null && (p.mcap_usd ?? 0) > 0 && p.tvl_usd > 0);
 export function fitValue(traded: Protocol[]): ValueModel {
@@ -399,6 +399,8 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   scored.sort((x, y) => y.expected - x.expected || y.p.tvl_usd - x.p.tvl_usd || x.p.slug.localeCompare(y.p.slug));
 
   // Bootstrap: refit both models on resamples, collect value + rank spread.
+  // Odds refits use gradient descent (spread only); headline/CV fits use
+  // Newton so the cover numbers are the exact ridge optimum.
   const reps = 100; const rand = rng(20261213);
   const bootValues = new Map<string, number[]>(); const bootRanks = new Map<string, number[]>();
   for (let r = 0; r < reps; r++) {

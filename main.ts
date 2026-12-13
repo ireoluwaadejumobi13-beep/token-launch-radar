@@ -68,6 +68,7 @@ writeFileSync(join(out, 'dossier.json'), dossier);
 const ev = radar.evidence;
 process.stdout.write(
   `token radar v4: ${ev.universe} accounted, ${board.length} ranked, watchlist ${snapshot.watchlist.length} covered, ` +
-  `WF x${ev.wf_median_err_x.toFixed(2)}, odds Brier ${ev.odds_brier.toFixed(3)}/AUC ${ev.odds_auc.toFixed(3)}, ` +
+  `${ev.peers_trained}-peer odds Brier ${ev.odds_brier.toFixed(3)}/AUC ${ev.odds_auc.toFixed(3)}, WF x${ev.wf_median_err_x.toFixed(2)}, ` +
+  `${ev.verdicts.farm} FARM/${ev.verdicts.marginal} MARGINAL/${ev.verdicts.skip} SKIP, ` +
   `top ${board[0]!.name} $${board[0]!.implied_value_usd.toLocaleString('en-US')}, dossier ${dossier.length} bytes\n`,
 );
