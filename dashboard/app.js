@@ -56,10 +56,10 @@
 
   // Methodology + evidence cover: tests first, then the board.
   $('method').innerHTML =
-    '<div class="formula">Expected value = <em>launch value</em> (Huber size curve) x <em>token odds</em> (peer-record logistic)</div>' +
-    '<p>Launch value: log10(mcap) = ' + E.huber_a.toFixed(2) + ' + ' + E.huber_b.toFixed(2) + ' x log10(TVL), Huber-fit on ' + E.traded_trained +
-    ' protocols whose token trades, plus a shrunk per-category offset. Token odds: ridge logistic regression on ' + E.peers_trained +
-    ' peers (has-token vs records-no-token) from size, age, chains, momentum and category record. ' +
+    '<div class="formula">Expected value = <em>launch value</em> (median size curve) x <em>token odds</em> (peer-record logistic)</div>' +
+    '<p>Launch value: log10(mcap) = ' + E.huber_a.toFixed(2) + ' + ' + E.huber_b.toFixed(2) + ' x log10(TVL), median-fit (L1) on ' + E.traded_trained +
+    ' traded peers (518-peer universe: bridge/CEX/liquid-staking and wrapped/staked products set aside), plus a shrunk per-category offset. Curator/allocator rows valued on 35% effective TVL — their TVL is deposits already counted at underlying protocols. Token odds: ridge logistic regression on ' + E.peers_trained +
+    ' peers (has-token vs records-no-token) from size, age, chains, momentum, category one-hots and TVL percentiles. ' +
     'Accounting: ' + E.ranked + ' ranked + ' + E.has_token + ' already has a token + ' + E.set_aside + ' set aside (wrapped/staked/bridge/CEX/versioned) = ' + E.universe + ' protocols, every one accounted for. Watchlist ' + R.watchlist_count + '/' + R.watchlist_count + ' covered.</p>' +
     '<div class="cols">' +
     '<div><b>Walk-forward value test</b>Train on protocols listed earlier, predict later ones (' + E.wf_folds + ' expanding folds, n=' + E.wf_n + '): median error x' + E.wf_median_err_x.toFixed(2) + ', ' + E.wf_within_2x_pct + '% within 2x. Leave-one-out median error x' + E.loo_median_err_x.toFixed(2) + '.</div>' +
@@ -169,7 +169,7 @@
         '<div><b>' + esc(r.confidence) + '</b><span>model confidence</span></div>' +
       '</div>' +
       '<h3>How the value is built</h3>' +
-      factor('Launch value', r.multiple, 'Huber size curve x category offset, as multiple of TVL') +
+      factor('Launch value', r.multiple, 'Median size curve x category offset, as multiple of TVL') +
       factor('Token odds', r.odds_pct / 50, r.odds_pct.toFixed(0) + '% peer-record probability') +
       '<p class="why">Odds drivers: ' + esc(r.odds_drivers.join(' · ')) + '.</p>' +
       '<div class="crGrid"><div><h3>Launch catalysts</h3><ul class="cr good">' +

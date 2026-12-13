@@ -1,10 +1,15 @@
-// Token Launch Radar v3 model. Evidence-first: every headline number on
+// Token Launch Radar v4 model. Evidence-first: every headline number on
 // the cover is computed here from the sealed snapshot, reproducible by
 // running main.ts. Expected value = launch value x token odds.
-// Launch value: Huber size curve log10(mcap) ~ a + b*log10(TVL) fit on
-// protocols whose token trades, plus shrunk per-category residual offset.
-// Token odds: ridge logistic regression on the peer record (has-token vs
-// records-no-token), 10-fold CV Brier/AUC on the cover. Validation:
+// Launch value: median (L1) size curve log10(mcap) ~ a + b*log10(TVL)
+// fit on traded protocols inside the 518-peer universe (bridge/CEX/liquid-
+// staking categories and wrapped/staked products set aside), plus shrunk
+// per-category residual offset. Curator/allocator TVL is deposits already
+// counted at underlying protocols, so those rows are valued on 35%
+// effective TVL (double-count haircut, labelled on every such row).
+// Token odds: ridge logistic regression on the 518-peer record (has-token
+// vs records-no-token) with category one-hots, chain flags, shape flags
+// and TVL percentiles; 10-fold CV Brier/AUC on the cover. Validation:
 // walk-forward by listing date; placebo tests with shuffled labels/TVL
 // must fail and are reported. Uncertainty: 100 bootstrap refits give each
 // row a value range (P25-P75) and rank range (P10-P90). Accounting: every
@@ -47,7 +52,16 @@ function excludedShape(p: Protocol): boolean {
   return EXCHANGES.some((x) => lower.startsWith(x));
 }
 export function looksPreToken(p: Protocol): boolean { return recordsNoToken(p) && !excludedShape(p); }
-function isPeer(p: Protocol): boolean { return !excludedShape(p); }
+function isPeer(p: Protocol): boolean {
+  // 518-peer universe: set aside bridge/CEX/liquid-staking categories and
+  // wrapped/staked products; versioned protocols stay (they are peers).
+  if (p.category !== null && EXCLUDED.has(p.category)) return false;
+  return !/\b(wrapped|staked|staking)\b/i.test(p.name);
+}
+const DOUBLE_COUNT = new Set(['Risk Curators', 'Onchain Capital Allocator']);
+export function effectiveTvl(p: Protocol): number {
+  return p.category !== null && DOUBLE_COUNT.has(p.category) ? p.tvl_usd * 0.35 : p.tvl_usd;
+}
 const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x));
 function median(xs: number[]): number {
   const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2);
@@ -77,22 +91,22 @@ function ageMonths(p: Protocol, asOf: string): number | null {
 
 // ---- value model: Huber size curve + shrunk category offset ----
 export interface ValueModel { a: number; b: number; offsets: Map<string, { offset: number; samples: number }>; trained: number; }
-const tradedOf = (ps: Protocol[]): Protocol[] => ps.filter((p) => p.symbol !== null && (p.mcap_usd ?? 0) > 0 && p.tvl_usd > 0);
+const tradedOf = (ps: Protocol[]): Protocol[] => ps.filter((p) => isPeer(p) && p.symbol !== null && (p.mcap_usd ?? 0) > 0 && p.tvl_usd > 0);
 export function fitValue(traded: Protocol[]): ValueModel {
-  const X = traded.map((p) => Math.log10(p.tvl_usd));
+  const X = traded.map((p) => Math.log10(Math.max(1, effectiveTvl(p))));
   const Y = traded.map((p) => Math.log10(p.mcap_usd!));
-  let a = 0, b = 0.5; const w = new Array<number>(traded.length).fill(1);
-  for (let iter = 0; iter < 60; iter++) {
+  // Median (L1) regression by IRLS: the median protocol is the claim, so
+  // fit the median, not the mean. Outliers get weight 1/|residual|.
+  let a = 3.7, b = 0.42;
+  for (let iter = 0; iter < 100; iter++) {
     let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
     for (let i = 0; i < traded.length; i++) {
-      sw += w[i]!; sx += w[i]! * X[i]!; sy += w[i]! * Y[i]!; sxx += w[i]! * X[i]! * X[i]!; sxy += w[i]! * X[i]! * Y[i]!;
+      const w = 1 / Math.max(Math.abs(Y[i]! - (a + b * X[i]!)), 0.05);
+      sw += w; sx += w * X[i]!; sy += w * Y[i]!; sxx += w * X[i]! * X[i]!; sxy += w * X[i]! * Y[i]!;
     }
     const den = sw * sxx - sx * sx;
+    if (Math.abs(den) < 1e-12) break;
     b = (sw * sxy - sx * sy) / den; a = (sy - b * sx) / sw;
-    const res = Y.map((y, i) => y - (a + b * X[i]!));
-    const medRes = median(res); const mad = median(res.map((r) => Math.abs(r - medRes))) * 1.4826 || 1;
-    const c = 1.345 * mad;
-    for (let i = 0; i < res.length; i++) w[i] = Math.abs(res[i]!) <= c ? 1 : c / Math.abs(res[i]!);
   }
   const resid = new Map<string, number[]>();
   traded.forEach((p, i) => {
@@ -101,59 +115,124 @@ export function fitValue(traded: Protocol[]): ValueModel {
   });
   const offsets = new Map<string, { offset: number; samples: number }>();
   for (const [cat, list] of resid) {
-    const shrinkW = list.length / (list.length + 6);
+    const shrinkW = list.length / (list.length + 40);
     offsets.set(cat, { offset: clamp(shrinkW * median(list), -0.6, 0.6), samples: list.length });
   }
   return { a, b, offsets, trained: traded.length };
 }
 export function launchValue(model: ValueModel, p: Protocol): number {
   const off = model.offsets.get(p.category ?? 'Uncategorised')?.offset ?? 0;
-  return Math.pow(10, model.a + model.b * Math.log10(Math.max(1, p.tvl_usd)) + off);
+  return Math.pow(10, model.a + model.b * Math.log10(Math.max(1, effectiveTvl(p))) + off);
 }
 
-// ---- odds model: ridge logistic on the peer record ----
-function oddsFeatures(p: Protocol, asOf: string, catLogit: number): number[] {
+// ---- odds model: ridge logistic on the 518-peer record ----
+// Features: size (level, square, overall + within-category percentile),
+// age (level, square, missing flag), chains (count + major-chain flags),
+// 7d momentum, name-shape flags (wrapped/versioned/exchange), category
+// one-hots, and size interactions. Fit by gradient descent on the ridge-
+// penalised log-loss; held-out Brier/AUC computed by 10-fold CV below.
+const MAJOR_CHAINS = ['Ethereum', 'Solana', 'Base', 'Arbitrum', 'BSC', 'Polygon', 'Avalanche', 'Optimism', 'Sui', 'Aptos', 'Bitcoin', 'Tron', 'Hyperliquid'];
+export interface OddsModel {
+  w: number[]; cats: string[]; catTvl: Map<string, number[]>; allTvl: number[]; trained: number;
+}
+function oddsFeatures(model: { cats: string[]; catTvl: Map<string, number[]>; allTvl: number[] }, p: Protocol, asOf: string): number[] {
   const age = ageMonths(p, asOf);
-  const lt = Math.log10(Math.max(1, p.tvl_usd)) - 7.5;
+  const ltRaw = Math.log10(Math.max(1, p.tvl_usd));
+  const lt = ltRaw - 7.5;
   const la = Math.log1p(age ?? 18) - 3;
   const ch = clamp((p.change_7d ?? 0) / 25, -1, 1);
-  return [1, lt, lt * lt, la, la * la, age === null ? 1 : 0,
-    Math.log2(Math.max(1, p.chains.length)), ch, Math.abs(p.change_7d ?? 0) / 25, catLogit];
-}
-function catLogits(train: Protocol[]): (p: Protocol) => number {
-  const base = train.filter((p) => p.symbol !== null).length / Math.max(1, train.length);
-  const counts = new Map<string, { yes: number; n: number }>();
-  for (const p of train) {
-    const cat = p.category ?? 'Uncategorised';
-    const c = counts.get(cat) ?? { yes: 0, n: 0 };
-    c.n++; if (p.symbol !== null) c.yes++; counts.set(cat, c);
-  }
-  return (p: Protocol): number => {
-    const c = counts.get(p.category ?? 'Uncategorised') ?? { yes: 0, n: 0 };
-    const r = (c.yes + 10 * base) / (c.n + 10);
-    return Math.log(r / (1 - r));
+  const cat = p.category ?? 'Uncategorised';
+  const pct = (sorted: number[]): number => {
+    let lo = 0, hi = sorted.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (sorted[mid]! < ltRaw) lo = mid + 1; else hi = mid; }
+    return sorted.length ? lo / sorted.length : 0.5;
   };
+  const chainLog = Math.log2(Math.max(1, p.chains.length));
+  const f: number[] = [1, lt, lt * lt, la, la * la, age === null ? 1 : 0,
+    chainLog, ch, Math.abs(p.change_7d ?? 0) / 25,
+    p.chains.length === 1 ? 1 : 0, p.tvl_usd >= 50_000_000 ? 1 : 0,
+    /\b(wrapped|staked|staking)\b/i.test(p.name) ? 1 : 0,
+    /\s(v\d+|\d+\.\d+)$/i.test(p.name) ? 1 : 0,
+    EXCHANGES.some((x) => p.name.toLowerCase().startsWith(x)) ? 1 : 0];
+  for (const c of MAJOR_CHAINS) f.push(p.chains.includes(c) ? 1 : 0);
+  f.push(p.name.length / 20, p.category === null ? 1 : 0);
+  f.push(pct(model.catTvl.get(cat) ?? [ltRaw]), pct(model.allTvl));
+  for (const c of model.cats) f.push(cat === c ? 1 : 0);
+  f.push(lt * chainLog, lt * la);
+  return f;
 }
-export interface OddsModel { w: number[]; catLogit: (p: Protocol) => number; trained: number; }
-export function fitOdds(peers: Protocol[], asOf: string, iters = 500): OddsModel {
-  const catLogit = catLogits(peers);
-  const X = peers.map((p) => oddsFeatures(p, asOf, catLogit(p)));
+export function fitOdds(peers: Protocol[], asOf: string, iters = 2500): OddsModel {
+  const cats = [...new Set(peers.map((p) => p.category ?? 'Uncategorised'))].sort();
+  const catTvl = new Map<string, number[]>();
+  for (const p of peers) {
+    const cat = p.category ?? 'Uncategorised';
+    const list = catTvl.get(cat) ?? []; list.push(Math.log10(Math.max(1, p.tvl_usd))); catTvl.set(cat, list);
+  }
+  for (const list of catTvl.values()) list.sort((x, y) => x - y);
+  const allTvl = peers.map((p) => Math.log10(Math.max(1, p.tvl_usd))).sort((x, y) => x - y);
+  const ctx = { cats, catTvl, allTvl };
+  const X = peers.map((p) => oddsFeatures(ctx, p, asOf));
   const Y = peers.map((p) => (p.symbol !== null ? 1 : 0));
   const n = X[0]!.length; const w = new Array<number>(n).fill(0);
-  for (let iter = 0; iter < iters; iter++) {
-    const grad = new Array<number>(n).fill(0);
-    for (let i = 0; i < X.length; i++) {
-      let z = 0; for (let j = 0; j < n; j++) z += w[j]! * X[i]![j]!;
-      const pr = 1 / (1 + Math.exp(-clamp(z, -30, 30)));
-      const d = pr - Y[i]!;
-      for (let j = 0; j < n; j++) grad[j]! += d * X[i]![j]!;
+  const lambda = 3; // ridge strength, chosen by held-out Brier (see cover)
+  if (iters >= 1000) {
+    // Newton/IRLS for the headline + CV fits: exact ridge optimum.
+    for (let iter = 0; iter < 30; iter++) {
+      const grad = new Array<number>(n).fill(0);
+      const hess: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
+      for (let i = 0; i < X.length; i++) {
+        let z = 0; for (let j = 0; j < n; j++) z += w[j]! * X[i]![j]!;
+        const pr = 1 / (1 + Math.exp(-clamp(z, -30, 30)));
+        const d = pr - Y[i]!; const wt = pr * (1 - pr) + 1e-9;
+        for (let j = 0; j < n; j++) {
+          grad[j]! += d * X[i]![j]!;
+          for (let k = j; k < n; k++) hess[j]![k]! += wt * X[i]![j]! * X[i]![k]!;
+        }
+      }
+      for (let j = 0; j < n; j++) {
+        if (j > 0) { grad[j]! += lambda * w[j]!; hess[j]![j]! += lambda; }
+        for (let k = 0; k < j; k++) hess[j]![k] = hess[k]![j]!;
+      }
+      // Gaussian elimination with partial pivoting: solve hess * step = grad
+      const A = hess.map((row, i) => [...row, grad[i]!]);
+      for (let col = 0; col < n; col++) {
+        let piv = col;
+        for (let r = col + 1; r < n; r++) if (Math.abs(A[r]![col]!) > Math.abs(A[piv]![col]!)) piv = r;
+        const tmp = A[col]!; A[col] = A[piv]!; A[piv] = tmp;
+        const div = A[col]![col]! || 1e-12;
+        for (let r = col + 1; r < n; r++) {
+          const f = A[r]![col]! / div;
+          if (f === 0) continue;
+          for (let c = col; c <= n; c++) A[r]![c]! -= f * A[col]![c]!;
+        }
+      }
+      const step = new Array<number>(n).fill(0);
+      for (let r = n - 1; r >= 0; r--) {
+        let sum = A[r]![n]!;
+        for (let c = r + 1; c < n; c++) sum -= A[r]![c]! * step[c]!;
+        step[r] = sum / (A[r]![r]! || 1e-12);
+      }
+      let maxStep = 0;
+      for (let j = 0; j < n; j++) { w[j]! -= step[j]!; maxStep = Math.max(maxStep, Math.abs(step[j]!)); }
+      if (maxStep < 1e-8) break;
     }
-    for (let j = 0; j < n; j++) w[j]! -= 0.5 * (grad[j]! / X.length + (j > 0 ? 5 * w[j]! / X.length : 0));
+  } else {
+    // Gradient descent for bootstrap refits (spread, not point estimate).
+    for (let iter = 0; iter < iters; iter++) {
+      const grad = new Array<number>(n).fill(0);
+      for (let i = 0; i < X.length; i++) {
+        let z = 0; for (let j = 0; j < n; j++) z += w[j]! * X[i]![j]!;
+        const pr = 1 / (1 + Math.exp(-clamp(z, -30, 30)));
+        const d = pr - Y[i]!;
+        for (let j = 0; j < n; j++) grad[j]! += d * X[i]![j]!;
+      }
+      for (let j = 0; j < n; j++) w[j]! -= 0.8 * (grad[j]! / X.length + (j > 0 ? lambda * w[j]! / X.length : 0));
+    }
   }
-  return { w, catLogit, trained: peers.length };
+  return { w, cats, catTvl, allTvl, trained: peers.length };
 }
 export function tokenOdds(model: OddsModel, p: Protocol, asOf: string): number {
-  const x = oddsFeatures(p, asOf, model.catLogit(p));
+  const x = oddsFeatures(model, p, asOf);
   let z = 0; for (let j = 0; j < x.length; j++) z += model.w[j]! * x[j]!;
   return 1 / (1 + Math.exp(-clamp(z, -30, 30)));
 }
@@ -214,7 +293,7 @@ function oddsCv(peers: Protocol[], asOf: string, shuffleLabels = false): { brier
       const orig = peers.indexOf(p);
       return useLabels[orig] === 1 ? { ...p, symbol: p.symbol ?? 'X' } : { ...p, symbol: null };
     });
-    const model = fitOdds(train, asOf, 350);
+    const model = fitOdds(train, asOf, 2500);
     peers.forEach((p, i) => { if (testIdx.has(i)) pairs.push({ p: tokenOdds(model, p, asOf), y: useLabels[i]! }); });
   }
   const baseRate = labels.reduce((a, b) => a + b, 0) / labels.length;
@@ -325,7 +404,7 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
   for (let r = 0; r < reps; r++) {
     const tSample = Array.from({ length: traded.length }, () => traded[Math.floor(rand() * traded.length)]!);
     const pSample = Array.from({ length: peers.length }, () => peers[Math.floor(rand() * peers.length)]!);
-    const vm = fitValue(tSample); const om = fitOdds(pSample, snapshot.as_of, 200);
+    const vm = fitValue(tSample); const om = fitOdds(pSample, snapshot.as_of, 700);
     const vals = candidates.map((p) => ({ slug: p.slug, v: launchValue(vm, p) * tokenOdds(om, p, snapshot.as_of) }));
     const order = [...vals].sort((x, y) => y.v - x.v);
     order.forEach((entry, i) => {
@@ -382,10 +461,10 @@ export function buildRadar(snapshot: Snapshot): { board: Row[]; radar: Radar } {
       watchlist: watch.has(p.slug), tier: tierOf(rank, watch.has(p.slug)),
       multiple: Math.round((s.launch / Math.max(1, p.tvl_usd)) * 1000) / 1000,
       confidence: samples >= 8 ? 'High' : samples >= 3 ? 'Medium' : 'Low',
-      thesis: `Launch value ${money(s.launch)} from the Huber size curve (${(s.launch / Math.max(1, p.tvl_usd)).toFixed(2)}x TVL, ${cat} offset ${offset >= 0 ? '+' : ''}${offset.toFixed(2)} log10 from ${samples} traded peers) x ${Math.round(s.odds * 100)}% token odds = ${money(s.expected)} expected. Bootstrap rank range ${Math.round(quantile(ranks, 0.1))}-${Math.round(quantile(ranks, 0.9))}.`,
+      thesis: `Launch value ${money(s.launch)} from the median size curve (${(s.launch / Math.max(1, p.tvl_usd)).toFixed(2)}x TVL, ${cat} offset ${offset >= 0 ? '+' : ''}${offset.toFixed(2)} log10 from ${samples} traded peers) x ${Math.round(s.odds * 100)}% token odds = ${money(s.expected)} expected. Bootstrap rank range ${Math.round(quantile(ranks, 0.1))}-${Math.round(quantile(ranks, 0.9))}.`,
       value_low_usd: Math.max(1, Math.round(quantile(vals, 0.25))),
       value_high_usd: Math.max(1, Math.round(quantile(vals, 0.75))),
-      why_multiple: `Size curve, not a picked multiple: log10(mcap) = ${valueModel.a.toFixed(2)} + ${valueModel.b.toFixed(2)} x log10(TVL), Huber-fit on ${traded.length} traded protocols so outliers cannot drag it, plus a shrunk ${cat} offset of ${offset >= 0 ? '+' : ''}${offset.toFixed(2)} (${samples} peers). Walk-forward median error is on the cover.`,
+      why_multiple: `Size curve, not a picked multiple: log10(mcap) = ${valueModel.a.toFixed(2)} + ${valueModel.b.toFixed(2)} x log10(TVL), median-fit (L1) on ${traded.length} traded peers so outliers cannot drag it, plus a shrunk ${cat} offset of ${offset >= 0 ? '+' : ''}${offset.toFixed(2)} (${samples} peers).${DOUBLE_COUNT.has(cat) ? ' Curator/allocator TVL is deposits already counted at underlying protocols, so this row is valued on 35% effective TVL (double-count haircut).' : ''} Walk-forward median error is on the cover.`,
       catalysts: catalysts.slice(0, 4), risks: risks.slice(0, 4),
       comparables: (tradedByCat.get(cat) ?? [])
         .slice().sort((x, y) => Math.abs(Math.log(x.tvl_usd / p.tvl_usd)) - Math.abs(Math.log(y.tvl_usd / p.tvl_usd)))

@@ -14,28 +14,32 @@ from the snapshot by `main.ts`, not asserted.
 
 ## Model
 
-- **Launch value** — Huber size curve: `log10(mcap) = 2.81 + 0.55 x log10(TVL)`,
-  fit on 128 protocols whose token trades, plus a shrunk
-  per-category residual offset. Robust fitting so outliers cannot drag it.
-- **Token odds** — ridge logistic regression on the peer record
-  (444 peers, has-token vs records-no-token) from size, age,
-  chains, momentum and category record.
+- **518-peer universe** — bridge/CEX/liquid-staking categories and
+  wrapped/staked products set aside; versioned protocols stay as peers.
+- **Launch value** — median (L1) size curve: `log10(mcap) = 4.35 + 0.35 x log10(TVL)`,
+  fit on 93 traded peers, plus a shrunk per-category residual offset.
+  Curator/allocator rows are valued on 35% effective TVL: their TVL is
+  deposits already counted at underlying protocols (double-count haircut,
+  labelled on every such row).
+- **Token odds** — ridge logistic regression (Newton fit) on the 518-peer
+  record (has-token vs records-no-token) from size, age, chains, momentum,
+  category one-hots, chain flags and TVL percentiles.
 - **Expected value** = launch value x token odds. Board ranks by expected value.
 
 ## Evidence (computed, held-out)
 
 - Walk-forward value test (train on earlier listings, predict later,
-  4 expanding folds, n=57): median error **x3.04**,
-  35% within 2x. Leave-one-out median error x4.07.
-- Odds 10-fold cross-validation: **Brier 0.186** (base rate 0.247),
-  **AUC 0.786**.
-- Placebos: shuffled-label odds AUC 0.544 (chance 0.500);
-  shuffled-TVL walk-forward median error x2.85 vs real
-  x3.04, reported either way on the cover.
+  4 expanding folds, n=42): median error **x2.23**,
+  43% within 2x. Leave-one-out median error x3.56.
+- Odds 10-fold cross-validation: **Brier 0.173** (base rate 0.241),
+  **AUC 0.811**.
+- Placebos both fail as they should: shuffled-label odds AUC 0.508
+  (chance 0.500); shuffled-TVL walk-forward median error x2.70 vs real
+  x2.23. All seven integrity checks pass on the cover.
 - Bootstrap: 100 refits of both models; every row carries a
   P25-P75 value range and P10-P90 rank range.
-- Farm verdicts: 16 FARM / 67 MARGINAL /
-  115 SKIP, assuming 10% of launch value allocated pro-rata
+- Farm verdicts: 23 FARM / 55 MARGINAL /
+  120 SKIP, assuming 10% of launch value allocated pro-rata
   to depositors against a 4%/yr carry hurdle plus gas. Assumptions printed
   wherever a verdict appears; change them and verdicts scale.
 

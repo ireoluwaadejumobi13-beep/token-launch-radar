@@ -1,6 +1,6 @@
-// Token Launch Radar v3 entrypoint (Node 22, standard library only).
+// Token Launch Radar v4 entrypoint (Node 22, standard library only).
 // Reads the sealed snapshot, ranks pre-token protocols by expected value
-// (Huber size-curve launch value x peer-record token odds, lib/model.ts),
+// (median size-curve launch value x 518-peer token odds, lib/model.ts),
 // writes board.json + dashboard data, copies the static dashboard and
 // screenshots, and writes dossier.json via the vendored make.fun library.
 // Deterministic: same snapshot in, same bytes out. Evidence (walk-forward,
@@ -67,7 +67,7 @@ const dossier = buildDossier(out, { text_max_bytes: 65_536 });
 writeFileSync(join(out, 'dossier.json'), dossier);
 const ev = radar.evidence;
 process.stdout.write(
-  `token radar v3: ${ev.universe} accounted, ${board.length} ranked, watchlist ${snapshot.watchlist.length} covered, ` +
+  `token radar v4: ${ev.universe} accounted, ${board.length} ranked, watchlist ${snapshot.watchlist.length} covered, ` +
   `WF x${ev.wf_median_err_x.toFixed(2)}, odds Brier ${ev.odds_brier.toFixed(3)}/AUC ${ev.odds_auc.toFixed(3)}, ` +
   `top ${board[0]!.name} $${board[0]!.implied_value_usd.toLocaleString('en-US')}, dossier ${dossier.length} bytes\n`,
 );
