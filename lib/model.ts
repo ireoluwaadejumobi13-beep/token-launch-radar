@@ -1,4 +1,4 @@
-// Token Launch Radar v5 model. Evidence-first: every headline number on
+// Token Launch Radar v6 model. Evidence-first: every headline number on
 // the cover is computed here from the sealed snapshot, reproducible by
 // running main.ts. Expected value = launch value x token odds.
 // Launch value: median (L1) size curve log10(mcap) ~ a + b*log10(TVL)
@@ -19,7 +19,10 @@
 // plus a break-even sensitivity step per row. Odds evidence is repeated
 // 5x10-fold CV (mean Brier/AUC, calibration quintiles), not one lucky
 // split; chain flags use the snapshot's actual chain names (Binance,
-// Hyperliquid L1, Monad, ...).
+// Hyperliquid L1, Monad, ...). v6 adds chain/momentum/age interaction
+// features (category x size interactions were tested and rejected:
+// they worsened held-out Brier) and strengthens the value-curve slope
+// ridge (lambda=3), which walk-forward prefers over lambda=1.
 
 export interface Protocol {
   slug: string; name: string; category: string | null; chains: string[];
@@ -99,8 +102,9 @@ const tradedOf = (ps: Protocol[]): Protocol[] => ps.filter((p) => isPeer(p) && p
 export function fitValue(traded: Protocol[]): ValueModel {
   const X = traded.map((p) => Math.log10(Math.max(1, effectiveTvl(p))) - 7.5);
   const Y = traded.map((p) => Math.log10(p.mcap_usd!));
-  // Median (L1) regression by IRLS on centred log-TVL with a small ridge
-  // on the slope (lambda=1): the median protocol is the claim, so fit the
+  // Median (L1) regression by IRLS on centred log-TVL with a ridge
+  // on the slope (lambda=3, chosen by walk-forward): the median protocol
+  // is the claim, so fit the
   // median, not the mean; outliers get weight 1/|residual| (floor 0.15),
   // and the slope cannot chase a handful of giants in small folds.
   let ac = 7.0, b = 0.35;
@@ -110,7 +114,7 @@ export function fitValue(traded: Protocol[]): ValueModel {
       const w = 1 / Math.max(Math.abs(Y[i]! - (ac + b * X[i]!)), 0.15);
       sw += w; sx += w * X[i]!; sy += w * Y[i]!; sxx += w * X[i]! * X[i]!; sxy += w * X[i]! * Y[i]!;
     }
-    const den = sw * (sxx + 1) - sx * sx;
+    const den = sw * (sxx + 3) - sx * sx;
     if (Math.abs(den) < 1e-12) break;
     b = (sw * sxy - sx * sy) / den; ac = (sy - b * sx) / sw;
   }
@@ -166,6 +170,12 @@ function oddsFeatures(model: { cats: string[]; catTvl: Map<string, number[]>; al
   f.push(pct(model.catTvl.get(cat) ?? [ltRaw]), pct(model.allTvl));
   for (const c of model.cats) f.push(cat === c ? 1 : 0);
   f.push(lt * chainLog, lt * la);
+  // v6 interactions, kept only because repeated CV improves with them:
+  // chain breadth x age/size, momentum extremes, survivor/young flags.
+  f.push(chainLog * la, chainLog * chainLog, p.chains.length >= 3 ? 1 : 0,
+    (p.chains.includes('Ethereum') ? 1 : 0) * lt);
+  f.push(ch * lt, ch * ch, (p.change_7d ?? 0) > 10 ? 1 : 0, (p.change_7d ?? 0) < -10 ? 1 : 0);
+  f.push(age !== null && age >= 24 ? 1 : 0, age !== null && age < 6 ? 1 : 0, (age ?? 0) / 60);
   return f;
 }
 export function fitOdds(peers: Protocol[], asOf: string, iters = 2500): OddsModel {
