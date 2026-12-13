@@ -169,3 +169,20 @@ h1{font-size:30px}
 .top{flex-wrap:nowrap}
 .brand{max-width:540px}
 .stats{margin-left:auto}
+
+/* v3 evidence-first dark cover */
+body{background:#0b0f14;color:#dbe4ee}
+.top,.hero,.method,.controls,.boardWrap,.detail,.calib{background:#111826;border-color:#22314a}
+h1,h2,h3,.pname,.value,.bigval{color:#f2f7fc}
+.sub,.thesis,.why,.chains,.range{color:#93a5bb}
+.stat b,.heroVal{color:#7ee2a8}
+.heroCard{background:#0e1622;border:1px solid #22314a;color:#dbe4ee}
+.integrity{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.ichip{font-size:11px;padding:4px 8px;border-radius:999px;border:1px solid #2a4a35;background:#0f2417;color:#9fe8b8}
+.ichip.bad{border-color:#5a2a2a;background:#2a1212;color:#f0a3a3}
+.badge.verdict-FARM{background:#14532d;color:#bbf7d0}
+.badge.verdict-MARGINAL{background:#713f12;color:#fde68a}
+.badge.verdict-SKIP{background:#334155;color:#cbd5e1}
+table.board td,table.board th{border-color:#22314a}
+tr.sel{background:#16233a}
+input,select{background:#0e1622;color:#dbe4ee;border:1px solid #22314a}

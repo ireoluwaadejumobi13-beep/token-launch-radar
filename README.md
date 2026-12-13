@@ -4,36 +4,49 @@
 [![rank](https://make.fun/badge/token-radar-01/ireoluwaadejumobi13-beep/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/ireoluwaadejumobi13-beep/token-launch-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-A token launch radar: protocols that record no token on DefiLlama, ranked by
-implied launch value, each with a concrete, costed farm plan.
+**758 protocols accounted for. 198 ranked. Expected value = launch value x token odds.**
 
-**Model.** Implied value = TVL × category multiple × momentum × seasoning ×
-breadth. The category multiple is observed, not invented: protocols whose
-token already trades carry both a market cap and a TVL, so each category has
-a market-cap-to-TVL ratio; category medians are shrunk toward the global
-median by sample size and clamped to 0.02–2.5×. Momentum is the 7-day TVL
-change (clamped, half weight), seasoning rewards survival without a token,
-breadth is a small log-scaled chain premium. Protocols whose token already
-trades are shown separately as the calibration set, never ranked. The
-40-protocol watchlist is covered in full; the board adds the strongest
-pre-token protocols below the $50M floor, because early is where farming pays.
+Every protocol in the sealed snapshot is accounted for: 198 pre-token
+ranked + 416 already has a token + 144 set aside
+(wrapped/staked/bridge/CEX/versioned products) = 758. Watchlist
+40/40 covered. Tests are on the cover, computed
+from the snapshot by `main.ts`, not asserted.
 
-Every row also carries an uncertainty range: the interquartile spread of
-traded peers in its category, shrunk the same way, so the point estimate is
-never pretending to a precision the calibration set does not have. The model
-backtests itself leave-one-out on the traded set (rank correlation, share
-within 2x, median level error) and prints the report card on the page:
-levels are orders of magnitude, ranks are the signal.
+## Model
 
-**Dashboard.** Static, no network: a hero strip of the five biggest implied
-launches with ranges and headline totals, ranked board with search, category,
-chain, tier, watchlist and rising-TVL filters, sortable columns, and a
-detail view per protocol showing the range bar, why this multiple, launch
-catalysts, risks, comparable traded peers nearest by TVL, exactly how its
-value is built, and a seven-step farm plan with capital at risk, share of
-TVL, second-chain activity and minimum hold. The calibration section plots
-every traded protocol (TVL against mcap/TVL, log-log) against the global
-median line.
+- **Launch value** — Huber size curve: `log10(mcap) = 2.81 + 0.55 x log10(TVL)`,
+  fit on 128 protocols whose token trades, plus a shrunk
+  per-category residual offset. Robust fitting so outliers cannot drag it.
+- **Token odds** — ridge logistic regression on the peer record
+  (444 peers, has-token vs records-no-token) from size, age,
+  chains, momentum and category record.
+- **Expected value** = launch value x token odds. Board ranks by expected value.
+
+## Evidence (computed, held-out)
+
+- Walk-forward value test (train on earlier listings, predict later,
+  4 expanding folds, n=57): median error **x3.04**,
+  35% within 2x. Leave-one-out median error x4.07.
+- Odds 10-fold cross-validation: **Brier 0.186** (base rate 0.247),
+  **AUC 0.786**.
+- Placebos: shuffled-label odds AUC 0.544 (chance 0.500);
+  shuffled-TVL walk-forward median error x2.85 vs real
+  x3.04, reported either way on the cover.
+- Bootstrap: 100 refits of both models; every row carries a
+  P25-P75 value range and P10-P90 rank range.
+- Farm verdicts: 16 FARM / 67 MARGINAL /
+  115 SKIP, assuming 10% of launch value allocated pro-rata
+  to depositors against a 4%/yr carry hurdle plus gas. Assumptions printed
+  wherever a verdict appears; change them and verdicts scale.
+
+## Dashboard
+
+Static, no network, evidence-first dark cover: accounting, walk-forward and
+held-out odds tests, placebo results and integrity checks above the board.
+Board columns: launch value, odds, expected value with bootstrap range and
+rank range, farm verdict. Detail view per protocol: odds drivers, catalysts,
+risks, comparable traded peers, costed farm plan with pro-rata economics and
+exit rule. Calibration section plots every traded protocol.
 
 ## Run it
 
@@ -42,10 +55,7 @@ mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input /path/to/snapshot.js
 # then open out/dashboard/index.html in a browser
 ```
 
-Node 22.18 or later, standard library only. `main.ts` reads the sealed
-snapshot, writes `board.json`, the dashboard data, copies `dashboard/` and
-`screenshots/`, and writes `dossier.json` with the vendored make.fun library.
-Same snapshot in, same bytes out.
+Node 22.18 or later, standard library only. Same snapshot in, same bytes out.
 
 Author: Juice (juicewey.ai). MIT licence.
 

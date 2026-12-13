@@ -24,11 +24,12 @@
   // Header stats: the whole universe, not just the board.
   var watchValue = rows.filter(function (r) { return r.watchlist; })
     .reduce(function (a, r) { return a + r.implied_value_usd; }, 0);
+  var E = R.evidence;
   $('stats').innerHTML = [
-    [R.universe, 'protocols scanned'],
-    [R.watchlist_count + ' / ' + R.watchlist_count, 'watchlist covered'],
-    [rows.length, 'pre-token ranked'],
-    [money(watchValue), 'watchlist implied value'],
+    [E.universe, 'protocols accounted for'],
+    [E.ranked + ' ranked', E.has_token + ' has token · ' + E.set_aside + ' set aside'],
+    ['WF x' + E.wf_median_err_x.toFixed(2), 'walk-forward median error, n=' + E.wf_n],
+    ['Brier ' + E.odds_brier.toFixed(3), 'odds AUC ' + E.odds_auc.toFixed(3) + ' held-out'],
   ].map(function (s) { return '<div class="stat"><b>' + s[0] + '</b><span>' + s[1] + '</span></div>'; }).join('');
   $('asof').textContent = R.as_of;
 
@@ -36,37 +37,39 @@
   // first screen answers "what is this worth and where" before any scrolling.
   var top5 = rows.slice(0, 5);
   $('hero').innerHTML =
-    '<div class="heroHead"><h2>Biggest implied launches</h2>' +
-    '<p>' + money(R.totals.board_value_usd) + ' total implied across ' + rows.length + ' pre-token protocols · ' +
+    '<div class="heroHead"><h2>Biggest expected launches — launch value x token odds</h2>' +
+    '<p>' + money(R.totals.board_value_usd) + ' total expected across ' + rows.length + ' pre-token protocols · ' +
     'top 10 hold ' + R.totals.top10_share_pct + '% of it · ' + R.totals.rising + ' rising in TVL this week · ' +
-    'model backtest: rank correlation ' + R.validation.rank_correlation.toFixed(2) + ' on ' + R.validation.tested + ' traded protocols</p></div>' +
+    'expected value = launch value x token odds · ' + E.verdicts.farm + ' FARM / ' + E.verdicts.marginal + ' MARGINAL / ' + E.verdicts.skip + ' SKIP</p></div>' +
     '<div class="heroGrid">' + top5.map(function (r) {
       return '<button class="heroCard" data-slug="' + esc(r.slug) + '">' +
         '<span class="heroRank">#' + r.rank + ' · ' + esc(r.category) + '</span>' +
         '<span class="heroName">' + esc(r.name) + '</span>' +
         '<span class="heroVal">' + money(r.implied_value_usd) + '</span>' +
-        '<span class="heroRange">range ' + money(r.value_low_usd) + ' – ' + money(r.value_high_usd) + '</span>' +
-        '<span class="heroMeta">' + money(r.tvl_usd) + ' TVL · ' + r.multiple.toFixed(2) + '× · farm $' + r.farm_cost_usd + ' / ' + r.farm_weeks + ' wks</span>' +
+         '<span class="heroRange">bootstrap range ' + money(r.value_low_usd) + ' – ' + money(r.value_high_usd) + ' · rank ' + r.rank_low + '-' + r.rank_high + '</span>' +
+         '<span class="heroMeta">launch ' + money(r.launch_value_usd) + ' x ' + r.odds_pct.toFixed(0) + '% odds · ' + r.verdict + ' · farm $' + r.farm_cost_usd + ' / ' + r.farm_weeks + ' wks</span>' +
         '</button>';
     }).join('') + '</div>';
   Array.prototype.forEach.call($('hero').querySelectorAll('.heroCard'), function (b) {
     b.addEventListener('click', function () { select(b.getAttribute('data-slug')); });
   });
 
-  // Methodology, stated on the page so the ranking can be argued with.
+  // Methodology + evidence cover: tests first, then the board.
   $('method').innerHTML =
-    '<div class="formula">Implied value = TVL × <em>category multiple</em> × momentum × seasoning × breadth</div>' +
-    '<p>The multiple is not invented: ' + R.traded_count + ' protocols in this snapshot already trade a token, ' +
-    'so each category has an observed market-cap-to-TVL ratio (global median ' + R.global_multiple.toFixed(2) + '×). ' +
-    'Category medians are shrunk toward that global median by sample size and clamped to 0.02–2.5×. ' +
-    'Traded tokens are the calibration set below — never ranked. The watchlist (' + R.watchlist_count +
-    ' at or above ' + money(R.floor_usd) + ' TVL, no token recorded) is the floor; the board adds the strongest below it.</p>' +
+    '<div class="formula">Expected value = <em>launch value</em> (Huber size curve) x <em>token odds</em> (peer-record logistic)</div>' +
+    '<p>Launch value: log10(mcap) = ' + E.huber_a.toFixed(2) + ' + ' + E.huber_b.toFixed(2) + ' x log10(TVL), Huber-fit on ' + E.traded_trained +
+    ' protocols whose token trades, plus a shrunk per-category offset. Token odds: ridge logistic regression on ' + E.peers_trained +
+    ' peers (has-token vs records-no-token) from size, age, chains, momentum and category record. ' +
+    'Accounting: ' + E.ranked + ' ranked + ' + E.has_token + ' already has a token + ' + E.set_aside + ' set aside (wrapped/staked/bridge/CEX/versioned) = ' + E.universe + ' protocols, every one accounted for. Watchlist ' + R.watchlist_count + '/' + R.watchlist_count + ' covered.</p>' +
     '<div class="cols">' +
-    '<div><b>Momentum</b>7-day TVL change, clamped ±25%, half weight. Gathering deposits means gathering future claimants.</div>' +
-    '<div><b>Seasoning</b>Months tracked with no token recorded. Under 3 months ×0.72; over a year up to ×1.10 for survival.</div>' +
-    '<div><b>Breadth</b>Distinct chains, log-scaled, up to +12%. Distribution is worth something, never everything.</div>' +
-    '<div><b>Honesty</b>Every row shows its inputs and a confidence grade. No launch is promised; implied value prices today’s record only.</div>' +
-    '</div>';
+    '<div><b>Walk-forward value test</b>Train on protocols listed earlier, predict later ones (' + E.wf_folds + ' expanding folds, n=' + E.wf_n + '): median error x' + E.wf_median_err_x.toFixed(2) + ', ' + E.wf_within_2x_pct + '% within 2x. Leave-one-out median error x' + E.loo_median_err_x.toFixed(2) + '.</div>' +
+    '<div><b>Held-out odds test</b>10-fold CV: Brier ' + E.odds_brier.toFixed(3) + ' vs base-rate ' + E.odds_base_brier.toFixed(3) + ', AUC ' + E.odds_auc.toFixed(3) + '. Odds are peer-record probabilities, not promises.</div>' +
+    '<div><b>Placebos must fail</b>Shuffled-label odds AUC ' + E.placebo_odds_auc.toFixed(3) + ' (chance = 0.500). Shuffled-TVL walk-forward median error x' + E.placebo_wf_median_err_x.toFixed(2) + ' vs real x' + E.wf_median_err_x.toFixed(2) + ' — reported either way.</div>' +
+    '<div><b>Bootstrap uncertainty</b>' + E.bootstrap_reps + ' refits of both models: every row carries a P25-P75 value range and P10-P90 rank range. Farm verdicts assume 10% of launch value to depositors pro-rata vs 4%/yr carry.</div>' +
+    '</div>' +
+    '<div class="integrity">' + R.integrity.map(function (c) {
+      return '<span class="ichip' + (c.pass ? ' ok' : ' bad') + '">' + (c.pass ? '✓ ' : '✗ ') + esc(c.check) + ' — ' + esc(c.detail) + '</span>';
+    }).join('') + '</div>';
 
   // Filter options from the data itself.
   var cats = {}, chains = {};
@@ -114,15 +117,16 @@
           '<div class="badges">' +
             (r.watchlist ? '<span class="badge watch">Watchlist</span>' : '<span class="badge">Early</span>') +
             '<span class="badge' + (r.tier.charAt(0) === 'S' ? ' tierS' : '') + '">' + esc(r.tier) + '</span>' +
-            '<span class="badge">' + esc(r.confidence) + ' confidence</span>' +
+             '<span class="badge verdict-' + r.verdict + '">' + r.verdict + '</span>' +
           '</div><div class="chains">' + esc(r.chains.slice(0, 4).join(' · ')) +
             (r.chains.length > 4 ? ' +' + (r.chains.length - 4) : '') + '</div></td>' +
         '<td>' + esc(r.category) + '</td>' +
         '<td class="num">' + money(r.tvl_usd) + '</td>' +
         '<td class="num">' + pct(r.change_7d) + '</td>' +
-        '<td class="num">' + r.multiple.toFixed(2) + '×</td>' +
+        '<td class="num">' + money(r.launch_value_usd) + '<div class="range">' + r.multiple.toFixed(2) + 'x TVL</div></td>' +
+        '<td class="num"><b>' + r.odds_pct.toFixed(0) + '%</b></td>' +
         '<td class="num"><span class="value">' + money(r.implied_value_usd) + '</span>' +
-          '<div class="range">' + money(r.value_low_usd) + ' – ' + money(r.value_high_usd) + '</div>' +
+           '<div class="range">' + money(r.value_low_usd) + ' – ' + money(r.value_high_usd) + ' · rank ' + r.rank_low + '-' + r.rank_high + '</div>' +
           '<div class="bar"><i style="width:' + w + '%"></i></div></td>' +
         '<td class="num">$' + r.farm_cost_usd + '<div class="chains">' + r.farm_weeks + ' wks</div></td>' +
         '</tr>';
@@ -143,7 +147,7 @@
     var at = Math.round(100 * (Math.log10(r.implied_value_usd) - lo) / Math.max(0.01, hi - lo));
     return '<div class="rangeBar"><div class="rangeTrack"><i style="left:' + at + '%"></i></div>' +
       '<div class="rangeLabels"><span>' + money(r.value_low_usd) + ' low</span>' +
-      '<span>interquartile range of traded ' + esc(r.category) + ' peers</span>' +
+       '<span>bootstrap P25-P75 expected value (' + E.bootstrap_reps + ' refits)</span>' +
       '<span>' + money(r.value_high_usd) + ' high</span></div></div>';
   }
 
@@ -153,7 +157,7 @@
       '<div class="kicker">Rank #' + r.rank + ' · ' + esc(r.tier) + (r.watchlist ? ' · watchlist' : ' · below the floor, early') + '</div>' +
       '<h2>' + esc(r.name) + '</h2>' +
       '<p class="thesis">' + esc(r.thesis) + '</p>' +
-      '<div class="bigval">' + money(r.implied_value_usd) + '<small>implied launch value</small></div>' +
+       '<div class="bigval">' + money(r.implied_value_usd) + '<small>expected value = ' + money(r.launch_value_usd) + ' launch x ' + r.odds_pct.toFixed(0) + '% odds · bootstrap rank ' + r.rank_low + '-' + r.rank_high + '</small></div>' +
       rangeBar(r) +
       '<p class="why">' + esc(r.why_multiple) + '</p>' +
       '<div class="kv">' +
@@ -165,10 +169,9 @@
         '<div><b>' + esc(r.confidence) + '</b><span>model confidence</span></div>' +
       '</div>' +
       '<h3>How the value is built</h3>' +
-      factor('Category multiple', r.multiple, 'observed mcap/TVL of traded ' + r.category + ' peers') +
-      factor('Momentum', r.momentum, '7-day TVL change, half weight') +
-      factor('Seasoning', r.seasoning, 'survival without a token') +
-      factor('Breadth', r.breadth, r.chains.length + ' chain' + (r.chains.length === 1 ? '' : 's')) +
+      factor('Launch value', r.multiple, 'Huber size curve x category offset, as multiple of TVL') +
+      factor('Token odds', r.odds_pct / 50, r.odds_pct.toFixed(0) + '% peer-record probability') +
+      '<p class="why">Odds drivers: ' + esc(r.odds_drivers.join(' · ')) + '.</p>' +
       '<div class="crGrid"><div><h3>Launch catalysts</h3><ul class="cr good">' +
         r.catalysts.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul></div>' +
       '<div><h3>Risks</h3><ul class="cr bad">' +
@@ -185,7 +188,7 @@
       '<h3>Farm plan</h3>' +
       '<div class="farmMeta"><div><b>$' + r.farm_cost_usd + '</b><span>capital at risk</span></div>' +
       '<div><b>' + r.farm_weeks + ' weeks</b><span>minimum hold</span></div>' +
-      '<div><b>' + r.farm_steps.length + ' steps</b><span>concrete, costed</span></div></div>' +
+       '<div><b>' + r.verdict + '</b><span>expected slice $' + r.expected_slice_usd.toFixed(2) + ' vs carry $' + r.carry_cost_usd.toFixed(2) + ' · net $' + r.net_usd.toFixed(2) + ' · ~' + r.farm_hours + 'h work</span></div></div>' +
       '<ol class="farm">' + r.farm_steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
   }
 
@@ -199,18 +202,16 @@
     'A category with few traded peers is shrunk toward the global median (' + R.global_multiple.toFixed(2) + '×) so it cannot shout.</p>' +
     '<div class="validGrid">' +
       '<div><b>' + R.validation.tested + '</b><span>traded protocols backtested leave-one-out</span></div>' +
-      '<div><b>' + R.validation.rank_correlation.toFixed(2) + '</b><span>rank correlation, predicted vs real market cap</span></div>' +
-      '<div><b>' + R.validation.within_2x_pct + '%</b><span>of predictions within 2× of real market cap</span></div>' +
-      '<div><b>' + R.validation.median_error_x.toFixed(1) + '×</b><span>median level error — read values as orders of magnitude, ranks as signal</span></div>' +
+       '<div><b>x' + E.wf_median_err_x.toFixed(2) + '</b><span>walk-forward median error (train past, predict future, n=' + E.wf_n + ')</span></div>' +
+       '<div><b>' + E.odds_brier.toFixed(3) + ' / ' + E.odds_auc.toFixed(3) + '</b><span>odds Brier / AUC, 10-fold held-out (base Brier ' + E.odds_base_brier.toFixed(3) + ')</span></div>' +
+       '<div><b>' + E.placebo_odds_auc.toFixed(3) + '</b><span>placebo shuffled-label AUC (chance 0.500) — the real ' + E.odds_auc.toFixed(3) + ' is signal</span></div>' +
     '</div>' +
     '<p>' + esc(R.validation.note) + ' The dispersion is the point: traded mcap/TVL ratios span orders of magnitude, ' +
     'so every board row carries an interquartile range instead of pretending to a precise price.</p>' +
     scatter() +
     '<div class="calGrid">' + R.calibration.slice(0, 12).map(function (c) {
       var w = Math.max(3, Math.min(100, Math.round(38 * Math.log10(1 + c.multiple * 10))));
-      return '<div><b>' + c.multiple.toFixed(2) + '×</b><span>' + esc(c.category) +
-        ' · range ' + c.low.toFixed(2) + '–' + c.high.toFixed(2) + '× · raw median ' + c.raw_median.toFixed(2) +
-        '× · ' + c.samples + ' traded peers</span><div class="bar"><i style="width:' + w + '%"></i></div></div>';
+      return '<div><b>' + (c.raw_median >= 0 ? '+' : '') + c.raw_median.toFixed(2) + '</b><span>' + esc(c.category) + ' log10 offset (x' + c.multiple.toFixed(2) + ' launch value) · ' + c.samples + ' traded peers</span><div class="bar"><i style="width:' + w + '%"></i></div></div>';
     }).join('') + '</div>' +
     '<p class="traded">Largest traded peers in the snapshot: ' + R.traded_examples.map(function (t) {
       return '<b>' + esc(t.name) + '</b> (' + esc(t.symbol) + ') ' + money(t.mcap_usd) +
